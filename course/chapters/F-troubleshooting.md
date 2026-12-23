@@ -5,8 +5,10 @@ Symptoms → likely causes → what to try. Ordered by how often each bites in p
 ## F.1 Loss is not going down
 
 1. **Learning rate wrong by 10×.** Too low: loss creeps. Too high: loss plateaus above the untrained
-   value or spikes. Sweep `lr` over `{1e-4, 3e-4, 1e-3, 3e-3}` for 100 steps each (Lab 10 does this
-   for you). Small models tolerate high LRs; Muon uses `0.02`-scale rates for matrices.
+   value or spikes. Sweep `lr` over `{1e-4, 3e-4, 1e-3, 3e-3}` for 100 steps each: set
+   `TrainConfig(lr=..., steps=100)` in a short script, or run `labs/lab10_pretrain.py --steps 100`
+   after editing its learning rate (Chapter 10, exercise 3, does the same for Muon). Small models
+   tolerate high LRs; Muon uses `0.02`-scale rates for matrices.
 2. **Targets not shifted.** `y` must be `x` shifted one token left (`llm/train.py::get_batch`).
    If `y == x` the model learns to copy and loss drops to ~0 instantly — a different bug with an
    opposite symptom.
@@ -33,8 +35,10 @@ Symptoms → likely causes → what to try. Ordered by how often each bites in p
 - Batch too small: matrix multiplies are inefficient below a few thousand tokens per step.
 - Python overhead: the MoE loop over experts and the KV-cache concatenation are written for
   clarity; production code fuses them.
-- Threads: `torch.get_num_threads()` should equal your physical cores. Two trainings in parallel
-  halve each other's speed (the labs share the CPU).
+- Threads: `torch.get_num_threads()` should equal your physical cores. Do not run two trainings at
+  once: each tries to use every core, and the oversubscribed threads spin-wait, which on a 4-core
+  machine made a run 10–100× slower, not 2×, while this course was being written. If you must,
+  give each process a share with `OMP_NUM_THREADS=2 python3 labs/...`.
 - On GPU: use bf16 autocast, `torch.compile`, FlashAttention; check that data loading is not the bottleneck.
 
 ## F.4 The model generates nonsense / repeats itself

@@ -87,7 +87,8 @@ The course's `llm/train.py` is this loop plus a learning-rate schedule, validati
 
 ## B.6 Speed on a CPU
 
-- Set threads once: `torch.set_num_threads(n)`; the course uses the default (all cores).
+- Set threads once: `torch.set_num_threads(n)`; the course uses the default (all cores). On a shared
+  machine, or with two scripts running, set `OMP_NUM_THREADS` lower (Appendix F.3 explains why).
 - Larger matrix multiplications are proportionally faster than many small ones — batch your work.
 - `torch.autocast(device_type="cpu", dtype=torch.bfloat16)` can speed up recent CPUs; the course keeps
   float32 by default for clarity (see `TrainConfig.dtype`).

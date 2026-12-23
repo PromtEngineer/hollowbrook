@@ -29,16 +29,23 @@ FP8 roughly doubles and FP4 roughly quadruples peak throughput over bf16 on hard
 supports them natively, which is why FP8 became the 2026 default for large pretraining runs and
 FP4/NVFP4/MXFP4 are the research frontier (Chapter 10).
 
-## E.3 What each budget buys (Chinchilla-optimal, `D = 20·N`, 40 % MFU)
+## E.3 What each budget buys (Chinchilla-optimal, `D = 20·N`, 40 % MFU, H100 at $3/GPU-hour)
 
-| Budget | Hardware | FLOPs delivered | Model (N) | Tokens (D) | Example |
+The same assumptions as Chapter 9's budget table, so the two agree. With `C = 6·N·D` and `D = 20·N`,
+the compute-optimal size is `N = √(C / 120)`; check any row yourself with that one line.
+
+| Budget | GPU-hours (H100) | FLOPs delivered | Model (N) | Tokens (D) | For scale |
 |---|---|---|---|---|---|
-| free, 10 min | laptop CPU | ~5·10¹² | 2.5 M | 2.5 M (TinyLM, over-trained) | this course |
-| $2, 1 h | 1× RTX 4090 | ~2·10¹⁷ | ~40 M | ~800 M | GPT-2-small class in a few hours |
-| $100, 4 h | 8× H100 | ~4.5·10¹⁸ | ~200 M | ~4 B | nanochat "$100 ChatGPT" (Oct 2025) |
-| $10 k | 8× H100, 2 weeks | ~1.4·10²⁰ | ~1 B | ~20 B | a serious small research model |
-| $1 M | 256× H100, 2 weeks | ~4·10²¹ | ~6 B | ~120 B | a 2023-class 7B (Chinchilla) |
-| $10 M+ | 1024+ GPUs, weeks | 10²²–10²³ | 10–100 B (dense) or ~1 T (MoE) | trillions | 2025–2026 open-weight frontier |
+| free, ~10 min | laptop CPU | ~4·10¹³ | 2.5 M | 2.9 M | TinyLM `small` (this course; far *under* 20 tokens/param, the 0.4 M-token corpus is repeated ~7×) |
+| ~$1, 1 h | 1× RTX 4090 | ~2.4·10¹⁷ | ~45 M | ~0.9 B | a GPT-2-small-class run in an afternoon |
+| $100 | 33 (8× H100, ~4 h) | ~4.7·10¹⁹ | ~630 M | ~13 B | nanochat d20: ~560 M on ~11 B (Oct 2025) |
+| $10 k | 3,300 (8× H100, ~17 days) | ~4.7·10²¹ | ~6 B | ~130 B | a Chinchilla-optimal 7B-class model |
+| $1 M | 330,000 (1,024× H100, ~2 weeks) | ~4.7·10²³ | ~60 B | ~1.3 T | DeepMind's Chinchilla itself: 70 B on 1.4 T, ~5.8·10²³ |
+| $10 M+ | 3.3 M and up | 10²⁴–10²⁵+ | 200 B dense, or ~1 T+ MoE | 4 T and up | Llama 3.1 405B was reported at ~3.8·10²⁵ |
+
+Two caveats change real decisions. First, these are *Chinchilla-optimal* sizes; almost nobody trains
+at that point any more (next paragraph). Second, the dollar figures cover one successful run only:
+ablations, failed runs, evaluation and data processing typically multiply the bill several times.
 
 Frontier labs deliberately **over-train**: Llama-3 8B saw 15 T tokens (~1,900 tokens per parameter,
 not 20) because a smaller model that is cheaper to *serve* is worth extra training compute.

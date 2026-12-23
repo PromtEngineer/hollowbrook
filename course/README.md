@@ -27,11 +27,11 @@ Python 3.10+ and any CPU. A GPU is never required; where one helps, the chapter 
 | Folder | What is in it |
 |---|---|
 | `chapters/` | 30 chapters + appendices, in reading order (`00-...` to `29-...`) |
-| `labs/` | One runnable script per chapter. `--quick` (default, < 1 min) or `--full` (minutes) |
+| `labs/` | One runnable script per chapter. `--quick` (default) or `--full`. Most quick runs take under a minute once the shared checkpoints exist; see the first-run note below |
 | `interactive/` | 21 browser playgrounds (most chapters have one). Open `interactive/index.html` |
-| `llm/` | The library you build: tokenizer, model, training, RL, agents (≈ 5.8 k lines, all tested) |
+| `llm/` | The library you build: tokenizer, model, training, RL, agents (≈ 5.8 k lines) |
 | `figures/` | Diagrams used by the chapters; `figures/generated/` is written by the labs |
-| `tests/` | `python3 -m pytest tests -q` — every library function is covered |
+| `tests/` | `python3 -m pytest tests -q`: 88 tests of the library's main code paths; the labs exercise the rest (not every function has its own test) |
 | `runs/` | Checkpoints and tokenizers the labs produce (git-ignored) |
 
 ## The learning loop for each chapter
@@ -58,8 +58,15 @@ Python 3.10+ and any CPU. A GPU is never required; where one helps, the chapter 
 
 ```bash
 python3 -m pytest tests -q          # library tests (88 tests, ~2 min on CPU)
-python3 labs/run_all_labs.py        # every lab in --quick mode (~8 min on a 4-core CPU)
+python3 labs/run_all_labs.py        # every lab in --quick mode
 ```
+
+**First run vs later runs.** Several labs share checkpoints in `runs/` (the base models, SFT models
+and warm-starts) and train them the first time they are missing. On a fresh checkout that makes the
+first pass much slower: the chapters quote about 25 minutes for Lab 20's teacher model and 10 minutes
+for Lab 21's warm-start alone, so budget an hour or more for the first full sweep. Once `runs/` is
+populated, all 30 quick labs took about 8 minutes on a 4-core CPU. Run one lab at a time
+(Appendix F.3 explains why parallel runs are dramatically slower).
 
 ## Currency
 
