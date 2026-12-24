@@ -97,6 +97,48 @@ def get_base_model(quick: bool = False, force: bool = False, verbose: bool = Tru
     return model, tok
 
 
+# ------------------------------------------------- shared post-training checkpoints
+# Part III's labs all start from the same "addition" SFT models, so they are built once,
+# here, and cached in runs/. The numbers in the comments were measured on a 4-core CPU.
+ADD_SFT_RECIPES = {
+    # name: (base size, labelled training sums, SFT steps)
+    # The RL *student*: 500 labels is the regime where SFT plateaus (~48% on held-out sums)
+    # and more SFT overfits, so RL and distillation have real headroom (Chapters 17-20).
+    "student": ("nano", 500, 2000),
+    # 1,000 labels is enough for nano to learn the procedure (~94% held-out): the "more labels" reference.
+    "nano1000": ("nano", 1000, 2000),
+    # The distillation *teacher*: the small model on 4,000 labels (~84% held-out, Chapter 20).
+    "teacher": ("small", 4000, 1200),
+}
+
+
+def get_add_sft(name: str = "student", force: bool = False, verbose: bool = True) -> tuple[TinyLM, BPETokenizer]:
+    """Return a cached addition-SFT model (see ``ADD_SFT_RECIPES``), training it if missing.
+
+    Training data: ``tasks.make_examples(n, seed=1, tasks=["add"], split="train")``, i.e. the
+    digit-by-digit format and never a test-split sum. SFT uses replay (weight 0.5) of the
+    pretraining stream so the model keeps its Storyland perplexity (Chapter 15).
+    """
+    from .sft import SFTConfig, sft_train
+    from . import tasks
+    size, n_labels, steps = ADD_SFT_RECIPES[name]
+    path = run_path(f"sft_add_{name}.pt")
+    tok = get_tokenizer()
+    if os.path.exists(path) and not force:
+        return TinyLM.load(path), tok
+    model, tok = get_base_model(quick=(size == "nano"), verbose=verbose)
+    train_tokens, _ = get_tokens(tok)
+    examples = tasks.make_examples(n_labels, seed=1, tasks=["add"], split="train")
+    if verbose:
+        print(f"[pipeline] SFT '{name}': {size} base, {n_labels} labelled sums, {steps} steps -> {path}")
+    cfg = SFTConfig(steps=steps, lr=1e-3, warmup_steps=20, log_every=max(1, steps // 4), eval_every=10**9,
+                    max_len=model.cfg.max_seq_len, replay_weight=0.5)
+    sft_train(model, tok, examples, cfg, verbose=verbose, replay_tokens=train_tokens)
+    model.save(path, TOKENIZER_PATH, extra={"stage": "sft", "recipe": name, "n_labels": n_labels,
+                                            "steps": steps, "size": size})
+    return model, tok
+
+
 def device_summary() -> str:
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     return f"torch {torch.__version__} | device {dev} | threads {torch.get_num_threads()}"

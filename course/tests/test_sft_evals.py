@@ -65,6 +65,16 @@ def test_sft_reduces_loss(model, tok, examples):
     assert hist.train_loss[-1] < hist.train_loss[0] * 0.9
 
 
+def test_sft_replay_runs_and_needs_tokens(model, tok, examples):
+    stream = torch.tensor(tok.encode(corpus_text(make_corpus(40)), allowed_special=False))
+    cfg = SFTConfig(steps=4, batch_size=4, log_every=1, replay_weight=0.5, replay_batch_size=2,
+                    replay_seq_len=32, max_len=64)
+    hist = sft_train(model, tok, examples, cfg, verbose=False, replay_tokens=stream)
+    assert len(hist.train_loss) == 4
+    with pytest.raises(ValueError):
+        sft_train(model, tok, examples, cfg, verbose=False)     # replay asked for, no stream given
+
+
 def test_sft_with_val_examples_records_accuracy(model, tok, examples):
     cfg = SFTConfig(steps=4, batch_size=8, log_every=2, eval_every=2)
     hist = sft_train(model, tok, examples, cfg, val_examples=examples[:4], verbose=False)

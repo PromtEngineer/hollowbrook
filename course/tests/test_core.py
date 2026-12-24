@@ -355,3 +355,22 @@ def test_tasks_verify():
     assert all(verify(e, e.answer) == 1.0 for e in ex)
     assert extract_answer("add", "So 3 + 4 = 7.") == "7"
     assert extract_answer("add", "I think the answer is 12 or maybe 13") == "13"
+
+
+def test_digit_format_split_and_graders():
+    from llm.tasks import spell, parse_number, in_test_split, strict_verify, format_reward, TaskExample
+    assert spell(47) == "4 7" and spell(5) == "5" and parse_number("1 8 0") == "180"
+    ex = make_examples(1, seed=0, tasks=["add"], split="train")[0]
+    a, b = ex.meta["a"], ex.meta["b"]
+    assert ex.prompt == f"What is {spell(a)} + {spell(b)}?" and ex.answer.endswith(spell(a + b))
+    # the split is disjoint and about 10%
+    train = {(e.meta["a"], e.meta["b"]) for e in make_examples(3000, seed=1, tasks=["add"], split="train")}
+    test = {(e.meta["a"], e.meta["b"]) for e in make_examples(300, seed=2, tasks=["add"], split="test")}
+    assert not train & test and all(in_test_split(*p) for p in test)
+    frac = sum(in_test_split(x, y) for x in range(100) for y in range(100)) / 10_000
+    assert 0.08 < frac < 0.12
+    # graders read spelled and plain numbers; strict_verify also checks the restated operands
+    e = TaskExample("add", "What is 2 + 8?", "2 + 8 = 1 0", {"answer": 10, "a": 2, "b": 8})
+    assert verify(e, "2 + 8 = 1 0") == verify(e, "2 + 8 = 10") == 1.0
+    assert verify(e, "8 + 8 = 1 0") == 1.0 and strict_verify(e, "8 + 8 = 1 0") == 0.0
+    assert verify(e, "2 + 8 = 1 1") == 0.0 and format_reward(e, "2 + 8 = 1 0") == 1.0

@@ -32,7 +32,7 @@ from .model import TinyLM
 from .optim import build_optimizer, lr_at, set_lr
 from .tasks import SYSTEM_PROMPT, TASK_TYPES, TaskExample, make_examples
 from .tokenizer import BPETokenizer
-from .train import History
+from .train import History, get_batch
 
 
 # ------------------------------------------------------------------- config
@@ -54,6 +54,9 @@ class SFTConfig:
     device: str = "cpu"
     max_len: int = 192                # truncate conversations longer than this many tokens
     lora_rank: int = 0                # 0 = full fine-tuning; > 0 = LoRA with this rank
+    replay_weight: float = 0.0        # > 0: also train on pretraining text (pass replay_tokens) to limit forgetting
+    replay_batch_size: int = 8        # pretraining windows per step when replaying
+    replay_seq_len: int = 128
     # Why these numbers: on the nano base model with 2000 examples of upper/reverse/add,
     # 300 steps at lr 1e-3 only learns the *format* (all-caps words, "a + b = c"), while
     # 800 steps reaches 100% on upper and reverse (add stays at 0 — carrying is too hard
@@ -139,7 +142,8 @@ def estimate_sft_loss(model: TinyLM, data: list, pad_id: int, batch_size: int = 
 
 # --------------------------------------------------------------- the loop
 def sft_train(model: TinyLM, tok: BPETokenizer, examples: Sequence["TaskExample | list[dict]"], cfg: SFTConfig,
-              val_examples: Optional[Sequence[TaskExample]] = None, verbose: bool = True) -> SFTHistory:
+              val_examples: Optional[Sequence[TaskExample]] = None, verbose: bool = True,
+              replay_tokens: Optional[Tensor] = None) -> SFTHistory:
     """Fine-tune ``model`` in place on chat-formatted ``examples``; returns the history.
 
     Compared with ``train.train`` the only conceptual changes are (1) batches are whole
@@ -147,6 +151,13 @@ def sft_train(model: TinyLM, tok: BPETokenizer, examples: Sequence["TaskExample 
     masked to assistant tokens. With ``cfg.lora_rank > 0`` the base weights are frozen
     and only small low-rank adapters train; they are merged back at the end so the
     returned model is an ordinary ``TinyLM``.
+
+    **Replay** (``cfg.replay_weight > 0`` and a ``replay_tokens`` stream, e.g. the
+    pretraining tokens from ``pipeline.get_tokens``): every step also adds
+    ``replay_weight`` × the plain next-token loss on a few random pretraining windows.
+    Fine-tuning on a narrow task otherwise moves every weight toward that task and the
+    model forgets its pretraining (catastrophic forgetting, Chapter 15); mixing a slice
+    of the old data back in is the standard, cheap fix.
     """
     from .evals import eval_tasks   # local import: evals uses ``respond`` from this file
 
@@ -175,6 +186,12 @@ def sft_train(model: TinyLM, tok: BPETokenizer, examples: Sequence["TaskExample 
         print(f"[sft] {len(data)} examples | {steps} steps | batch {batch_size} | "
               f"{n_tr:,} trainable params" + (f" (LoRA rank {cfg.lora_rank})" if cfg.lora_rank else ""))
 
+    replay = cfg.replay_weight > 0 and replay_tokens is not None
+    if cfg.replay_weight > 0 and replay_tokens is None:
+        raise ValueError("cfg.replay_weight > 0 needs replay_tokens (e.g. pipeline.get_tokens()[0])")
+    replay_gen = torch.Generator().manual_seed(cfg.seed + 1)
+    replay_len = min(cfg.replay_seq_len, model.cfg.max_seq_len)
+
     history = SFTHistory()
     batches = _batches(data, batch_size, random.Random(cfg.seed))
     t0 = time.perf_counter()
@@ -185,6 +202,9 @@ def sft_train(model: TinyLM, tok: BPETokenizer, examples: Sequence["TaskExample 
 
         batch = next(batches)
         loss = sft_loss(model, batch, pad_id, device)
+        if replay:                                   # + a little of the old objective
+            xr, yr = get_batch(replay_tokens, cfg.replay_batch_size, replay_len, replay_gen, device)
+            loss = loss + cfg.replay_weight * model(xr, yr)[1]
         for opt in optimizers:
             opt.zero_grad(set_to_none=True)
         loss.backward()

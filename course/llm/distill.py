@@ -56,12 +56,15 @@ def kd_logit_loss(student_logits: Tensor, teacher_logits: Tensor, mask: Tensor,
 # ---------------------------------------------------- on-policy distillation
 @dataclass
 class OPDConfig:
-    steps: int = 40                 # on the nano model the reverse KL typically falls by ~2-3x within the first third of a run
+    # Defaults tuned on the nano student / small teacher pair (pipeline.get_add_sft): from the
+    # 300-label student (22% held-out, where GRPO's reward is mostly zero) 400 steps reach 32.5%;
+    # from the 500-label student, 48% -> 57.5%. lr 3e-4 made both *worse* while the KL kept falling.
+    steps: int = 400
     group_size: int = 4             # student samples per prompt
-    prompts_per_step: int = 4
+    prompts_per_step: int = 16
     max_new_tokens: int = 24
     temperature: float = 1.0
-    lr: float = 2e-4
+    lr: float = 1e-4
     grad_clip: float = 1.0
     adv_clip: float = 5.0           # clip |log π_t - log π_s| per token: a sharp teacher can otherwise
                                     # put a -13-nat "advantage" on one token and dominate the batch

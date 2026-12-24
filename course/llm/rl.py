@@ -228,12 +228,13 @@ def grpo_advantages(rewards: Tensor, normalize_std: bool = True, eps: float = 1e
 
 @dataclass
 class GRPOConfig:
-    # Defaults were tuned on the nano model + "add" (max_value=20) task: 19% -> 28% greedy
-    # accuracy in 120 steps (~5 min on an idle laptop CPU). A bigger group (16) leaves fewer
-    # all-wrong groups to skip; lr above ~2e-4 made this tiny model *worse* on held-out prompts.
+    # Defaults tuned on the nano "student" (pipeline.get_add_sft, 500 labelled sums, 48% on
+    # held-out sums) with unlabelled training-split prompts and strict_verify as the reward:
+    # 48% -> 63.5% held-out greedy accuracy in 300 steps (~2 min on a 4-core CPU), where more
+    # SFT on the same labels *overfits* (48% -> 37%). lr 3e-5 gave +7.5, 1e-4 gave +15.5.
     group_size: int = 16            # G answers sampled per prompt
-    steps: int = 120                # optimizer steps
-    prompts_per_step: int = 4       # prompts per step -> G * prompts_per_step samples per step
+    steps: int = 300                # optimizer steps
+    prompts_per_step: int = 8       # prompts per step -> G * prompts_per_step samples per step
     max_new_tokens: int = 24
     temperature: float = 1.0        # sample at 1.0: the loss assumes samples come from π_old
     lr: float = 1e-4                # small model, small data: higher than the 1e-6 of real runs

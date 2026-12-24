@@ -110,10 +110,11 @@ WRONG_STYLES = ["wrong", "verbose", "empty", "junk", "off_by_one"]
 def _wrong_answer(ex: tasks.TaskExample, rng: random.Random) -> str:
     """A believable but incorrect answer for one task example (same *shape* as the truth)."""
     if ex.task in ("add", "sub"):
-        a, b = tasks.NUM_RE.findall(ex.prompt)[:2]
+        a, b = ex.meta["a"], ex.meta["b"]
         delta = rng.choice([-10, -2, -1, 1, 2, 10])
         op = "+" if ex.task == "add" else "-"
-        return f"{a} {op} {b} = {int(ex.meta['answer']) + delta}"
+        sp = tasks.spell
+        return f"{sp(a)} {op} {sp(b)} = {sp(max(0, int(ex.meta['answer']) + delta))}"
     if ex.task == "count":
         return str(max(1, int(ex.meta["answer"]) + rng.choice([-1, 1])))
     if ex.task == "reverse":
