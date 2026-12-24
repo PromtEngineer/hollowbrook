@@ -89,7 +89,7 @@
 <line x1="212" y1="480.0" x2="233" y2="480.0" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 <line x1="432" y1="480.0" x2="453" y2="480.0" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M333.0,416 V390 H333.0 V365" fill="none" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arr)"/>
-<text x="464" y="384" font-size="11" fill="#16a34a" font-weight="normal" text-anchor="start">evals feed back into every training stage (dashed)</text>
+<text x="464" y="401" font-size="11" fill="#16a34a" font-weight="normal" text-anchor="start">evals feed back into every training stage (dashed)</text>
 <text x="14" y="578" font-size="12" fill="#0f172a" font-weight="bold" text-anchor="start">Legend:</text>
 <rect x="80" y="566" width="16" height="16" rx="3" fill="#64748b" fill-opacity="0.12" stroke="#64748b" stroke-width="1.5"/>
 <text x="102" y="578" font-size="12" fill="#0f172a" font-weight="normal" text-anchor="start">data</text>

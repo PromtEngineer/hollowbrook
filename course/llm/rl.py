@@ -220,6 +220,8 @@ def grpo_advantages(rewards: Tensor, normalize_std: bool = True, eps: float = 1e
     that are almost always right or almost always wrong (tiny std → huge advantages).
     """
     r = rewards.float()
+    if (r.max() - r.min()).abs() < 1e-6:     # all siblings tied: no signal. (Without this,
+        return torch.zeros_like(r)           # float32 rounding / (std + eps) leaks ~-0.007.)
     adv = r - r.mean()
     if normalize_std:
         adv = adv / (r.std(unbiased=False) + eps)
@@ -269,7 +271,10 @@ RewardFn = Callable[[TaskExample, str, list[int]], float]
 
 
 def default_reward(example: TaskExample, completion: str, completion_ids: list[int]) -> float:
-    """Verifiable reward: 1 for a correct answer, +0.1 for the expected format (max 1.1)."""
+    """The LENIENT verifiable reward: 1 if the number after the last "=" is right, +0.1 for the
+    expected format (max 1.1). It pays for "1 4 + 9 1 = 1 0 5" when asked 13 + 92, so the
+    course's labs pass ``reward_fn`` with ``tasks.strict_verify`` instead; Chapter 19
+    contrasts the two."""
     return tasks.verify(example, completion) + 0.1 * tasks.format_reward(example, completion)
 
 

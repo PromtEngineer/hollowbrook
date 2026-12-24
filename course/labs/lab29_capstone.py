@@ -1,60 +1,67 @@
 """Lab 29: the capstone — the whole TinyLM pipeline, end to end, in one script.
 
-    python3 labs/lab29_capstone.py            # --quick: nano model, ~5 min on a laptop CPU
-    python3 labs/lab29_capstone.py --full     # small model, ~25 min
+    python3 labs/lab29_capstone.py            # --quick: shortened GRPO / OPD / tool-SFT, ~4 min on a 4-core CPU
+    python3 labs/lab29_capstone.py --full     # the tuned defaults of Chapters 19-20 plus DPO, ~13 min
     python3 labs/lab29_capstone.py --fresh    # ignore capstone_* checkpoints and retrain them
+    python3 labs/lab29_capstone.py --reuse-labs   # use Labs 19-21's checkpoints where their lineage fits
 
 Stages (each one is a chapter you have already done):
 
-    corpus -> curation report (8) -> tokenizer (2) -> pretrain / load base (10)
-    -> mid-training anneal (13) -> SFT (15) -> preference pairs + DPO (17)
-    -> GRPO on addition (19) -> on-policy distillation into a student (20)
-    -> evals of every checkpoint (23) -> a TinyLM agent using a calculator tool (21, 24)
+    corpus -> curation report (8) -> tokenizer (2) -> base models (10) -> mid-training anneal (13)
+    -> SFT on digit-by-digit sums with replay (15) -> [DPO, --full only] (17) -> GRPO (19)
+    -> on-policy distillation from the small teacher (20) -> evals of every checkpoint on
+       held-out sums (23) -> a small-model agent that calls a calculator and copies its result (21, 24)
 
-Checkpoints that already exist in runs/ (from the earlier labs, or from a previous run of
-this script) are reused; only what is missing is trained. The stage table and the eval
-table are written to runs/capstone_report.md.
+The arithmetic chain uses the course's shared checkpoints (``pipeline.get_add_sft``): the nano
+"student" (500 labelled sums) and the small "teacher" (4,000 labelled sums); they are trained
+only if missing. Every evaluation uses ``split="test"`` sums that no stage ever trained on.
+The stage table and the eval table are written to runs/capstone_report_{quick,full}.md.
 """
 from _common import setup, check, banner, section, savefig, done, plt
 
 import copy
 import json
-import math
 import os
 import random
 import time
 
 import torch
 
-from llm import chat, distill, tasks
+from llm import distill, tasks
 from llm.agent import Agent, AgentConfig, ScriptedBackend, TinyLMBackend, Tool, ToolRegistry
 from llm.agent.tools import safe_eval
-from llm.config import preset
+from llm.chat import encode_chat
 from llm.data import (CurationReport, QualityClassifier, add_noise, corpus_text, curate, make_corpus,
                       mix_sources, tokenize_and_pack)
-from llm.dpo import DPOConfig, dpo_eval, dpo_train, make_reference
-from llm.evals import contamination_check, eval_tasks, perplexity
+from llm.dpo import DPOConfig, dpo_train
+from llm.evals import bootstrap_ci, eval_tasks, perplexity
+from llm.generate import sample_group
 from llm.model import TinyLM
 from llm.optim import build_optimizer, lr_at, set_lr
-from llm.pipeline import (BASE_FULL, BASE_QUICK, TOKENIZER_PATH, device_summary, get_base_model, get_corpus,
-                          get_tokenizer, get_tokens, run_path)
-from llm.reward import make_preference_pairs, make_preference_pairs_from_model
+from llm.pipeline import (BASE_FULL, BASE_QUICK, TOKENIZER_PATH, device_summary, get_add_sft, get_base_model,
+                          get_corpus, get_tokenizer, get_tokens, run_path)
+from llm.reward import make_preference_pairs_from_model
 from llm.rl import GRPOConfig, grpo_train
-from llm.sft import SFTConfig, make_sft_examples, sft_train
+from llm.sft import SFTConfig, sft_train
 from llm.train import estimate_loss, get_batch
 
-args = setup("Lab 29: capstone — TinyLM end to end", extra=lambda p: p.add_argument(
-    "--fresh", action="store_true", help="retrain every capstone_* checkpoint"))
-TAG = "nano" if args.quick else "small"
-T_LAB = time.perf_counter()
+def _flags(p):
+    p.add_argument("--fresh", action="store_true", help="retrain every capstone_* checkpoint")
+    p.add_argument("--reuse-labs", action="store_true",
+                   help="prefer the checkpoints Labs 19-21 saved, when their recorded lineage fits")
 
-# On a heavily oversubscribed machine several PyTorch threads spin-wait on each other and a
-# 300k-parameter model runs *slower* with 2 threads than with 1 (tests/test_rl.py makes the
-# same choice); fall back to one thread only when the load is well past the core count.
-load = os.getloadavg()[0]
-if load > 3 * os.cpu_count():
-    torch.set_num_threads(1)
-print(f"{device_summary()} | load average {load:.1f} on {os.cpu_count()} cores -> using {torch.get_num_threads()} thread(s)")
+
+args = setup("Lab 29: capstone — TinyLM end to end", extra=_flags)
+MODE = "quick" if args.quick else "full"
+T_LAB = time.perf_counter()
+print(f"{device_summary()} | load average {os.getloadavg()[0]:.1f} on {os.cpu_count()} cores")
+
+# Stage budgets. --full uses the tuned library defaults (GRPOConfig(), OPDConfig()) and the
+# tool-SFT recipe of Result 7; --quick shortens the three trained stages to fit a few minutes.
+GRPO_STEPS = 120 if args.quick else GRPOConfig().steps            # 300 in --full
+OPD_STEPS = 100 if args.quick else distill.OPDConfig().steps      # 400 in --full
+TOOL_TRACES, TOOL_STEPS = (600, 400) if args.quick else (1500, 1000)
+N_AGENT = 30 if args.quick else 60                                # held-out agent questions
 
 # ------------------------------------------------------------------ helpers
 stages: list[tuple[str, str, float]] = []           # (stage, note, seconds)
@@ -79,47 +86,77 @@ class Stage:
 
 def _stamp(path: str) -> str:
     """Identity of a checkpoint file: its name plus its modification time, so a checkpoint
-    that another lab rewrote under the same name counts as a different parent."""
+    that was rebuilt under the same name counts as a different parent."""
     return f"{os.path.basename(path)}@{int(os.path.getmtime(path))}"
 
 
-def _parent_of(path: str) -> str | None:
-    """Which checkpoint a capstone_* file was trained from (recorded in its ``extra`` dict)."""
+def _extra(path: str) -> dict:
     try:
-        return torch.load(path, map_location="cpu").get("extra", {}).get("parent")
+        return torch.load(path, map_location="cpu").get("extra", {}) or {}
     except Exception:
-        return None
+        return {}
 
 
-def existing(*names: str, d_model: int, parent: str | None = None) -> str | None:
-    """The first checkpoint in runs/ that exists and has the right width (nano vs small).
-
-    Checkpoints from the earlier labs (sft_nano.pt, grpo_small.pt, ...) are always welcome.
-    This script's own capstone_* files are reused only if they were trained from the
-    checkpoint this run is actually using upstream (``parent``), so the chain stays a
-    lineage; --fresh ignores them altogether."""
-    for n in names:
-        p = run_path(n)
-        if not os.path.exists(p):
-            continue
-        if n.startswith("capstone_"):
-            if args.fresh or (parent is not None and _parent_of(p) != _stamp(parent)):
-                continue
-        try:
-            if TinyLM.load(p).cfg.d_model == d_model:
-                return p
-        except Exception:                           # a checkpoint from another format
-            continue
-    return None
-
-
-def save_stage(model: TinyLM, name: str, stage: str, parent: str | None = None) -> str:
+def existing(name: str, parent: str) -> str | None:
+    """This script's own checkpoint ``name`` if it exists and was trained from ``parent``
+    (the checkpoint this run is actually using upstream); --fresh ignores it."""
     p = run_path(name)
-    model.save(p, TOKENIZER_PATH, extra={"stage": stage, "parent": _stamp(parent) if parent else None})
+    if args.fresh or not os.path.exists(p):
+        return None
+    return p if _extra(p).get("parent") == _stamp(parent) else None
+
+
+def from_lab(name: str, parent: str, **must) -> str | None:
+    """With --reuse-labs: another lab's checkpoint ``name`` if it exists, records ``parent``
+    (by file name) as its own parent, and matches every ``must`` field of its ``extra``.
+    Other labs record lineage by name only, so a rebuilt parent is not detected here."""
+    p = run_path(name)
+    if not args.reuse_labs or not os.path.exists(p):
+        return None
+    e = _extra(p)
+    if parent is not None and str(e.get("parent", "")).split("@")[0] != os.path.basename(parent):
+        return None
+    if any(e.get(k) != v for k, v in must.items()):
+        return None
+    print(f"   reusing {name} from an earlier lab; its recorded lineage: "
+          + ", ".join(f"{k}={v!r}" for k, v in e.items() if k not in ("system_prompt", "system_text")))
     return p
 
 
-D_MODEL = preset(TAG).d_model
+def save_stage(model: TinyLM, name: str, stage: str, parent: str, **extra) -> str:
+    p = run_path(name)
+    model.save(p, TOKENIZER_PATH, extra={"stage": stage, "parent": _stamp(parent), **extra})
+    return p
+
+
+tok = get_tokenizer()
+END, PAD = tok.special_tokens["<|end|>"], tok.special_tokens["<|pad|>"]
+TEST = tasks.make_examples(200, seed=2, tasks=["add"], split="test")          # held-out sums for every row
+PROMPTS = tasks.make_examples(2000, seed=7, tasks=["add"], split="train")     # unlabelled RL / OPD prompts
+REWARD = lambda e, text, ids: tasks.strict_verify(e, text) + 0.1 * tasks.format_reward(e, text)
+
+
+@torch.no_grad()
+def held_out(model: TinyLM, n_sampled: int = 100) -> dict:
+    """Greedy accuracy on the 200 held-out sums; in --full also sampled accuracy and pass@8 on
+    the first ``n_sampled`` (8 samples each at temperature 1)."""
+    g = eval_tasks(model, tok, TEST, max_new_tokens=24)
+    out = {"greedy": g.accuracy, "correct": g.correct, "samples": g.samples, "sampled": None, "pass8": None}
+    if args.quick:
+        return out
+    s = pk = 0.0
+    for e in TEST[:n_sampled]:
+        ids = encode_chat(tok, e.messages(with_answer=False))
+        rows = sample_group(model, ids, 8, 24, temperature=1.0, stop_ids=[END], pad_id=PAD, seed=0)
+        ok = [tasks.verify(e, tok.decode([i for i in r[len(ids):].tolist() if i not in (END, PAD)])) for r in rows]
+        s += sum(ok) / 8
+        pk += max(ok)
+    return {**out, "sampled": s / n_sampled, "pass8": pk / n_sampled}
+
+
+fmt = lambda v, nd=3: "-" if v is None else f"{v:.{nd}f}"
+
+
 paths: dict[str, str] = {}
 
 # ================================================================ 0. corpus
@@ -145,44 +182,49 @@ with Stage("0. corpus and curation report (Chapter 8)") as st:
 
 # ============================================================= 1. tokenizer
 with Stage("1. tokenizer (Chapter 2)") as st:
-    tok = get_tokenizer()
     sample = corpus_text(curated[:300])
     ratio = tok.compression_ratio(sample)
-    print(f"   {os.path.relpath(TOKENIZER_PATH)}: vocab {tok.vocab_size} ({len(tok.special_tokens)} specials), "
-          f"{ratio:.2f} bytes/token on the curated sample")
+    a, b, c = TEST[0].meta["a"], TEST[0].meta["b"], TEST[0].meta["answer"]
+    spelled, plain = TEST[0].answer, f"{a} + {b} = {c}"
+    print(f"   vocab {tok.vocab_size} ({len(tok.special_tokens)} specials), {ratio:.2f} bytes/token on the curated sample")
+    print(f"   a held-out sum: {plain!r} is {len(tok.encode(plain))} tokens (one per number); "
+          f"{spelled!r} is {len(tok.encode(spelled))} (one per digit, the format SFT trains on)")
     st.note = f"vocab {tok.vocab_size}, {ratio:.2f} bytes/token"
     check(tok.vocab_size > 256 and ratio > 2.5, "the course tokenizer compresses Storyland > 2.5×")
 
-# ============================================================ 2. pretrain
-with Stage("2. base model: pretrain or load (Chapter 10)") as st:
-    base_path = BASE_QUICK if args.quick else BASE_FULL
-    had_base = os.path.exists(base_path)
-    base, _ = get_base_model(quick=args.quick, verbose=True)
+# ============================================================ 2. base models
+with Stage("2. base models: pretrain or load (Chapter 10)") as st:
+    had = os.path.exists(BASE_QUICK), os.path.exists(BASE_FULL)
+    base, _ = get_base_model(quick=True, verbose=True)                 # nano: the arithmetic chain
+    base_small, _ = get_base_model(quick=False, verbose=True)          # small: teacher and agent
     train_tokens, val_tokens = get_tokens(tok)
-    T_EVAL = min(128, base.cfg.max_seq_len)
-    ppl_base = perplexity(base, val_tokens, batch_size=16, seq_len=T_EVAL, n_batches=5)
-    print(f"   {'loaded' if had_base else 'trained'} {os.path.basename(base_path)}: {base.num_params():,} non-embedding params, "
-          f"{base.cfg.n_layers} layers × d {base.cfg.d_model}; val perplexity {ppl_base:.2f}")
-    st.note = f"{'reused' if had_base else 'trained'} {os.path.basename(base_path)}, ppl {ppl_base:.2f}"
-    paths["base"] = base_path
-    check(ppl_base < 10, "the base model's Storyland perplexity is far below uniform (~870)")
+    ppl = lambda m: perplexity(m, val_tokens, batch_size=16, seq_len=128, n_batches=10)
+    ppl_base, ppl_small = ppl(base), ppl(base_small)
+    for m, p, v, h in ((base, BASE_QUICK, ppl_base, had[0]), (base_small, BASE_FULL, ppl_small, had[1])):
+        print(f"   {'loaded' if h else 'trained'} {os.path.basename(p)}: {m.num_params():,} non-embedding params, "
+              f"{m.cfg.n_layers} layers × d {m.cfg.d_model}, context {m.cfg.max_seq_len}; val perplexity {v:.2f}")
+    st.note = f"base_nano ppl {ppl_base:.2f}, base_small ppl {ppl_small:.2f}"
+    paths["base"], paths["base_small"] = BASE_QUICK, BASE_FULL
+    check(ppl_base < 10 and ppl_small < 10, "both base models' Storyland perplexity is far below uniform (~870)")
 
 # ======================================================== 3. mid-training
 with Stage("3. mid-training anneal on a math-heavy mix (Chapter 13)") as st:
-    p = existing(f"capstone_mid_{TAG}.pt", "lab13_annealed.pt", d_model=D_MODEL, parent=paths["base"])
+    # A side branch: the shared SFT checkpoints start from the base model, so this stage shows
+    # the anneal's own effect (held-out math loss) and its checkpoint is evaluated, not built on.
     eval_docs = make_corpus(600, seed=12345)
     math_eval = tokenize_and_pack([d for d in eval_docs if d["source"] == "math"], tok)
+    before = estimate_loss(base, math_eval, 16, 128, 4)
+    p = existing(f"capstone_mid_{MODE}.pt", paths["base"])
     if p is None:
         model = copy.deepcopy(base)
         steps, B = (40, 8) if args.quick else (120, 16)
         mix = tokenize_and_pack(mix_sources(get_corpus(), {"stories": 1, "math": 4}, n_out=3000, seed=0), tok)
-        before = estimate_loss(model, math_eval, 16, T_EVAL, 4)
         opts = build_optimizer(model, "adamw", lr=3e-4, weight_decay=0.1)
         g = torch.Generator().manual_seed(0)
         model.train()
         for step in range(steps):
             set_lr(opts, lr_at(step, steps, 1.0, 0, "wsd", decay_frac=1.0))     # linear decay to 0
-            x, y = get_batch(mix, B, T_EVAL, g)
+            x, y = get_batch(mix, B, 128, g)
             _, loss = model(x, y)
             for o in opts:
                 o.zero_grad(set_to_none=True)
@@ -191,236 +233,243 @@ with Stage("3. mid-training anneal on a math-heavy mix (Chapter 13)") as st:
             for o in opts:
                 o.step()
         model.eval()
-        after = estimate_loss(model, math_eval, 16, T_EVAL, 4)
-        print(f"   {steps} anneal steps on stories:math = 1:4; held-out MATH loss {before:.3f} -> {after:.3f}")
-        p = save_stage(model, f"capstone_mid_{TAG}.pt", "mid-training", parent=paths["base"])
-        st.note = f"{steps} steps, math loss {before:.3f} -> {after:.3f}"
-        check(after < before, "annealing on a math-heavy mix lowers the held-out math loss")
+        p = save_stage(model, f"capstone_mid_{MODE}.pt", "mid-training", paths["base"])
+        how = f"{steps} anneal steps on stories:math = 1:4"
     else:
-        model = TinyLM.load(p)
-        print(f"   reusing {os.path.basename(p)}; held-out MATH loss {estimate_loss(model, math_eval, 16, T_EVAL, 4):.3f}")
-        st.note = f"reused {os.path.basename(p)}"
+        model, how = TinyLM.load(p), f"reused {os.path.basename(p)}"
+    after = estimate_loss(model, math_eval, 16, 128, 4)
+    print(f"   {how}; held-out MATH loss {before:.3f} -> {after:.3f}")
+    st.note = f"{how}, math loss {before:.3f} -> {after:.3f}"
     paths["mid"] = p
+    check(after < before, "annealing on a math-heavy mix lowers the held-out math loss")
 
 # =================================================================== 4. SFT
-with Stage("4. supervised fine-tuning (Chapter 15)") as st:
-    p = existing(f"sft_{TAG}.pt", f"lab15_sft_{TAG}.pt", "lab20_teacher_sft_small.pt", f"lab17_sft_{TAG}.pt",
-                 f"capstone_sft_{TAG}.pt", d_model=D_MODEL, parent=paths["mid"])
-    sft_examples = make_sft_examples(800, seed=1)
-    val_examples = make_sft_examples(24, seed=2)
-    if p is None:
-        model = TinyLM.load(paths["mid"])
-        steps = 120 if args.quick else 200
-        cfg = SFTConfig(steps=steps, batch_size=16, lr=3e-4, warmup_steps=10, log_every=max(1, steps // 4),
-                        eval_every=steps)
-        hist = sft_train(model, tok, sft_examples, cfg, val_examples=val_examples, verbose=True)
-        print(f"   SFT loss {hist.train_loss[0]:.3f} -> {hist.train_loss[-1]:.3f}; val accuracy {hist.val_acc[-1]:.2f}")
-        p = save_stage(model, f"capstone_sft_{TAG}.pt", "sft", parent=paths["mid"])
-        st.note = f"{steps} steps, loss {hist.train_loss[0]:.2f} -> {hist.train_loss[-1]:.2f}"
-        check(hist.train_loss[-1] < hist.train_loss[0] * 0.8, "SFT lowers the masked assistant-token loss by > 20%")
-    else:
-        print(f"   reusing {os.path.basename(p)}")
-        st.note = f"reused {os.path.basename(p)}"
-    paths["sft"] = p
+with Stage("4. SFT on digit-by-digit sums with replay (Chapter 15)") as st:
+    had = {n: os.path.exists(run_path(f"sft_add_{n}.pt")) for n in ("student", "teacher")}
+    student, _ = get_add_sft("student")          # nano, 500 labelled train-split sums, 2,000 steps, replay 0.5
+    teacher, _ = get_add_sft("teacher")          # small, 4,000 labelled sums, 1,200 steps, replay 0.5
+    paths["sft"], paths["teacher"] = run_path("sft_add_student.pt"), run_path("sft_add_teacher.pt")
+    for n, p in (("student", paths["sft"]), ("teacher", paths["teacher"])):
+        e = _extra(p)
+        print(f"   {'reused' if had[n] else 'trained'} {os.path.basename(p)}: {e.get('size')} model, "
+              f"{e.get('n_labels')} labelled sums, {e.get('steps')} steps")
+    ex = TEST[0]
+    print(f"   held-out question {ex.prompt!r} -> student says {eval_tasks(student, tok, [ex], max_new_tokens=24).samples[0][1]!r}")
+    st.note = "reused" if all(had.values()) else "trained"
+    st.note += " sft_add_student.pt (nano, 500 labels) and sft_add_teacher.pt (small, 4,000 labels)"
 
 # ================================================================ 5. DPO
-with Stage("5. preference pairs and DPO (Chapter 17)") as st:
-    p = existing(f"dpo_{TAG}.pt", f"lab17_dpo_{TAG}.pt", f"capstone_dpo_{TAG}.pt", d_model=D_MODEL, parent=paths["sft"])
-    if p is None:
-        model = TinyLM.load(paths["sft"])
-        synthetic = make_preference_pairs(tasks.make_examples(160 if args.quick else 320, seed=5), n_wrong_styles=1)
-        on_policy, stats = make_preference_pairs_from_model(model, tok, tasks.make_examples(24, seed=6),
-                                                            n_samples=4, max_new_tokens=16)
-        pairs = synthetic + on_policy
-        held = make_preference_pairs(tasks.make_examples(40, seed=7), n_wrong_styles=1, seed=1)
-        print(f"   {len(synthetic)} synthetic pairs + {len(on_policy)} on-policy pairs "
-              f"(sampled {stats['n_prompts']} prompts × 4: accuracy {stats['sample_accuracy']:.2f}, "
-              f"{stats['n_all_wrong']} all-wrong, {stats['n_all_correct']} all-right)")
-        cfg = DPOConfig(steps=40 if args.quick else 60, batch_size=8, lr=1e-4 if args.quick else 5e-5, beta=0.1,
-                        warmup=4, log_every=10)
-        ref = make_reference(model)
-        before = dpo_eval(model, ref, tok, held, cfg)
-        dpo_train(model, ref, tok, pairs, cfg, verbose=True)
-        after = dpo_eval(model, ref, tok, held, cfg)
-        print(f"   held-out pairs: margin {before['margin']:+.3f} -> {after['margin']:+.3f}, "
-              f"pair accuracy {before['accuracy']:.2f} -> {after['accuracy']:.2f}")
-        p = save_stage(model, f"capstone_dpo_{TAG}.pt", "dpo", parent=paths["sft"])
-        st.note = f"{len(pairs)} pairs, {cfg.steps} steps, margin {before['margin']:+.2f} -> {after['margin']:+.2f}"
-        check(after["margin"] > before["margin"] and after["accuracy"] > 0.5, "DPO raises the implicit-reward margin on held-out pairs")
-    else:
-        print(f"   reusing {os.path.basename(p)}")
-        st.note = f"reused {os.path.basename(p)}"
-    paths["dpo"] = p
+if not args.quick:
+    with Stage("5. DPO on verifier-built pairs (Chapter 17) [--full only]") as st:
+        p = existing(f"capstone_dpo_{MODE}.pt", paths["sft"])
+        if p is None:
+            model = TinyLM.load(paths["sft"])
+            t0 = time.perf_counter()
+            pairs, stats = make_preference_pairs_from_model(model, tok, tasks.make_examples(1500, seed=7, tasks=["add"], split="train"),
+                                                            n_samples=4, seed=0)
+            print(f"   {len(pairs)} pairs from 1,500 unlabelled prompts × 4 samples in {time.perf_counter() - t0:.0f}s "
+                  f"({stats['n_all_correct']} prompts all-correct, {stats['n_all_wrong']} all-wrong: no pair)")
+            hist = dpo_train(model, None, tok, pairs, DPOConfig(steps=300, lr=2e-5, beta=0.1, batch_size=8, log_every=100),
+                             verbose=True)
+            p = save_stage(model, f"capstone_dpo_{MODE}.pt", "dpo", paths["sft"], n_pairs=len(pairs))
+            st.note = f"{len(pairs)} pairs, 300 steps, final pair accuracy {hist.accuracy[-1]:.2f}"
+        else:
+            print(f"   reusing {os.path.basename(p)}")
+            st.note = f"reused {os.path.basename(p)}"
+        paths["dpo"] = p
 
 # ================================================================ 6. GRPO
-MAX_VALUE = 9 if args.quick else 20
-with Stage("6. GRPO with a verifiable reward on addition (Chapter 19)") as st:
-    p = existing(f"grpo_{TAG}.pt", f"lab19_grpo_{TAG}.pt", f"capstone_grpo_{TAG}.pt", d_model=D_MODEL, parent=paths["dpo"])
+with Stage("6. GRPO on unlabelled prompts with a verifier (Chapter 19)") as st:
+    p = from_lab("grpo_nano.pt", paths["sft"], stage="grpo") or existing(f"capstone_grpo_{MODE}.pt", paths["sft"])
     if p is None:
-        model = TinyLM.load(paths["dpo"])
-        # A KL anchor to a frozen reference and a small LR: RL on top of an already-decent policy
-        # must not be allowed to wander (without them the DPO model's accuracy fell 0.67 -> 0.07).
-        cfg = GRPOConfig(group_size=8, prompts_per_step=4, max_new_tokens=16, steps=12 if args.quick else 20,
-                         lr=2e-4 if args.quick else 2e-5, kl_coef=0.05, log_every=3)
-        add_train = tasks.make_examples(64, seed=9, tasks=["add"], max_value=MAX_VALUE)
-        hist = grpo_train(model, tok, add_train, cfg, ref=copy.deepcopy(model).eval(), verbose=True)
-        r0 = sum(h["reward"] for h in hist[:3]) / 3
-        r1 = sum(h["reward"] for h in hist[-3:]) / 3
-        print(f"   mean reward, first 3 steps {r0:.3f} -> last 3 steps {r1:.3f}; "
-              f"entropy {hist[0].get('entropy', float('nan')):.2f} -> {hist[-1].get('entropy', float('nan')):.2f}")
-        p = save_stage(model, f"capstone_grpo_{TAG}.pt", "grpo", parent=paths["dpo"])
-        st.note = f"{cfg.steps} steps × {cfg.prompts_per_step}×G{cfg.group_size}, reward {r0:.2f} -> {r1:.2f}"
-        check(all(math.isfinite(h["loss"]) for h in hist), "every GRPO step produced a finite loss")
+        model = TinyLM.load(paths["sft"])
+        cfg = GRPOConfig(steps=GRPO_STEPS, log_every=max(1, GRPO_STEPS // 6))   # 8 prompts × 16 samples, lr 1e-4
+        hist = grpo_train(model, tok, PROMPTS, cfg, reward_fn=REWARD, verbose=True)
+        k = max(1, GRPO_STEPS // 10)
+        r0 = sum(h["reward"] for h in hist[:k]) / k
+        r1 = sum(h["reward"] for h in hist[-k:]) / k
+        skipped = sum(h["skipped_frac"] for h in hist) / len(hist)
+        print(f"   mean reward, first {k} steps {r0:.3f} -> last {k} steps {r1:.3f}; "
+              f"{skipped:.0%} of groups skipped (all samples equally right or wrong)")
+        p = save_stage(model, f"capstone_grpo_{MODE}.pt", "grpo", paths["sft"], steps=GRPO_STEPS)
+        st.note = f"{GRPO_STEPS} steps × 8 prompts × 16, reward {r0:.2f} -> {r1:.2f}, {skipped:.0%} groups skipped"
     else:
         print(f"   reusing {os.path.basename(p)}")
         st.note = f"reused {os.path.basename(p)}"
     paths["grpo"] = p
 
 # ================================================================= 7. OPD
-with Stage("7. on-policy distillation into a student (Chapter 20)") as st:
-    teacher = TinyLM.load(paths["grpo"])
-    if args.quick:
-        # quick: same-size "self-distillation" — the RL'd model teaches the pre-RL SFT model
-        student, student_name = TinyLM.load(paths["sft"]), "the SFT checkpoint (same size)"
-    else:
-        sp = existing("sft_nano.pt", "lab20_student_sft_nano.pt", "capstone_sft_nano.pt", d_model=preset("nano").d_model)
-        if sp is None:                                    # a nano student that at least knows the chat format
-            student, _ = get_base_model(quick=True, verbose=False)
-            sft_train(student, tok, sft_examples, SFTConfig(steps=60, batch_size=16, lr=3e-4, warmup_steps=5,
-                                                             log_every=100), verbose=False)
-            student_name = "base_nano + 60 SFT steps"
-        else:
-            student, student_name = TinyLM.load(sp), os.path.basename(sp)
-    p = existing(f"capstone_opd_{TAG}.pt", d_model=student.cfg.d_model, parent=paths["grpo"])
+with Stage("7. on-policy distillation from the small teacher (Chapter 20)") as st:
+    p = (from_lab("lab20_student_opd.pt", paths["sft"], recipe="opd", teacher=os.path.basename(paths["teacher"]))
+         or existing(f"capstone_opd_{MODE}.pt", paths["sft"]))
     if p is None:
-        cfg = distill.OPDConfig(steps=6 if args.quick else 16, group_size=4, prompts_per_step=4, max_new_tokens=16,
-                                lr=2e-4, log_every=max(1, (6 if args.quick else 16) // 4))
-        add_train = tasks.make_examples(64, seed=9, tasks=["add"], max_value=MAX_VALUE)
-        hist = distill.opd_train(student, teacher, tok, add_train, cfg, verbose=True)
-        print(f"   student = {student_name}, teacher = {os.path.basename(paths['grpo'])}: "
+        model = TinyLM.load(paths["sft"])
+        cfg = distill.OPDConfig(steps=OPD_STEPS, log_every=max(1, OPD_STEPS // 5))   # 16 prompts × 4 samples, lr 1e-4
+        hist = distill.opd_train(model, teacher, tok, PROMPTS, cfg, verbose=True)
+        print(f"   student sft_add_student.pt <- teacher sft_add_teacher.pt: "
               f"reverse KL {hist[0]['reverse_kl']:.3f} -> {hist[-1]['reverse_kl']:.3f}")
-        p = save_stage(student, f"capstone_opd_{TAG}.pt", "opd", parent=paths["grpo"])
-        st.note = f"{student_name} <- teacher, {cfg.steps} steps, rKL {hist[0]['reverse_kl']:.2f} -> {hist[-1]['reverse_kl']:.2f}"
-        check(all(math.isfinite(h["loss"]) for h in hist), "every OPD step produced a finite loss")
+        p = save_stage(model, f"capstone_opd_{MODE}.pt", "opd", paths["sft"], teacher=_stamp(paths["teacher"]),
+                       steps=OPD_STEPS)
+        st.note = f"{OPD_STEPS} steps × 16 prompts × 4, rKL {hist[0]['reverse_kl']:.2f} -> {hist[-1]['reverse_kl']:.2f}"
     else:
         print(f"   reusing {os.path.basename(p)}")
         st.note = f"reused {os.path.basename(p)}"
     paths["opd"] = p
 
 # =============================================================== 8. evals
-with Stage("8. evaluate every checkpoint (Chapter 23)") as st:
-    n_all, n_add = (40, 24) if args.quick else (60, 30)
-    held_all = tasks.make_examples(n_all, seed=2024)
-    held_add = tasks.make_examples(n_add, seed=2025, tasks=["add"], max_value=MAX_VALUE)
-    contam = contamination_check(clean, held_all)
-    print(f"   {n_all} mixed-task + {n_add} addition questions; contamination vs the corpus: {contam:.2f} "
-          f"(8-gram overlap; story_qa prompts quote Storyland by design)")
+with Stage("8. evaluate every checkpoint on the same held-out sums (Chapter 23)") as st:
+    train_sums = {(e.meta["a"], e.meta["b"]) for e in tasks.make_examples(4000, seed=1, tasks=["add"], split="train")}
+    overlap = sum((e.meta["a"], e.meta["b"]) in train_sums for e in TEST)
+    print(f"   {len(TEST)} held-out sums (split='test'); {overlap} of them appear in the 4,000 labelled training sums")
+    get_add_sft("nano1000")                      # reference row: the same nano model given 1,000 labels
+    paths["nano1000"] = run_path("sft_add_nano1000.pt")
+    order = ["base", "mid", "sft"] + (["dpo"] if "dpo" in paths else []) + ["grpo", "opd", "teacher", "nano1000"]
     rows = []
-    for name in ("base", "mid", "sft", "dpo", "grpo", "opd"):
+    for name in order:
         m = TinyLM.load(paths[name])
         t0 = time.perf_counter()
-        r_all = eval_tasks(m, tok, held_all, max_new_tokens=16)
-        r_add = eval_tasks(m, tok, held_add, max_new_tokens=16)
-        ppl = perplexity(m, val_tokens, batch_size=16, seq_len=min(128, m.cfg.max_seq_len), n_batches=5)
-        rows.append((name, os.path.basename(paths[name]), r_all.accuracy, r_add.accuracy, ppl, time.perf_counter() - t0))
-        sample = next((c for _, c, ok in r_add.samples if ok), r_add.samples[0][1])
-        print(f"   {name:<5} {os.path.basename(paths[name]):<26} acc(all) {r_all.accuracy:.2f}  acc(add) {r_add.accuracy:.2f}  "
-              f"ppl {ppl:6.2f}   e.g. {held_add[0].prompt!r} -> {r_add.samples[0][1][:24]!r}")
-    st.note = f"{len(rows)} checkpoints × {n_all + n_add} questions"
-    check(rows[2][2] + rows[2][3] > rows[0][2] + rows[0][3],
-          "SFT beats the base model on the mixed or the addition questions (a base model cannot answer questions)")
+        r = held_out(m)
+        lo, hi = bootstrap_ci(r["correct"])
+        pp = ppl(m)
+        rows.append({"stage": name, "ckpt": os.path.basename(paths[name]), "size": "small" if m.cfg.d_model > 96 else "nano",
+                     **r, "lo": lo, "hi": hi, "ppl": pp, "secs": time.perf_counter() - t0})
+        print(f"   {name:<8} {os.path.basename(paths[name]):<27} greedy {r['greedy']:.3f} [{lo:.2f}, {hi:.2f}]  "
+              f"sampled {fmt(r['sampled'])}  pass@8 {fmt(r['pass8'], 2)}  ppl {pp:5.2f}  ({time.perf_counter() - t0:.0f}s)")
+    R = {r["stage"]: r for r in rows}
+    # one held-out sum through every checkpoint: the first one the SFT student gets wrong and GRPO gets right
+    i = next((k for k in range(len(TEST)) if not R["sft"]["correct"][k] and R["grpo"]["correct"][k]), 0)
+    print(f"   one held-out sum through every checkpoint: {TEST[i].prompt!r} (answer {TEST[i].meta['answer']})")
+    for r in rows:
+        print(f"      {r['stage']:<8} -> {r['samples'][i][1][:24]!r}")
+    st.note = f"{len(rows)} checkpoints × {len(TEST)} held-out sums"
+    check(overlap == 0, "no held-out sum is a training sum")
+    check(R["sft"]["greedy"] > R["base"]["greedy"] + 0.3, "SFT teaches the digit procedure: held-out accuracy far above the base model")
+    check(R["sft"]["ppl"] < 1.2 * ppl_base, "with replay, SFT keeps the Storyland perplexity (< 1.2 × the base model's)")
+    check(R["grpo"]["greedy"] > R["sft"]["greedy"], "GRPO raises held-out accuracy above its SFT start (no new labels)")
+    check(R["opd"]["greedy"] > R["sft"]["greedy"], "on-policy distillation from the teacher raises held-out accuracy")
 
 # ============================================================ 9. the agent
-with Stage("9. a TinyLM agent answers with a calculator tool (Chapters 21, 24)") as st:
-    SYS = "You are TinyLM. Use the calc tool for arithmetic, then answer."
+with Stage("9. a small-model agent calls a calculator and copies its result (Chapters 21, 24)") as st:
+    SYS = "Use the calc tool."
     calc = Tool("calc", "Evaluate an arithmetic expression.",
                 {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]},
                 lambda expression: str(safe_eval(expression)))
     reg = ToolRegistry([calc])
     system_text = TinyLMBackend.to_chat_messages([], reg.schemas(), SYS)[0]["content"]   # exactly what the backend renders
-    Q = "What is 17 + 25?"
+    agent_cfg = AgentConfig(max_turns=3, permission_policy="allow_all")
 
     # (a) the scripted reference: what a tool-using turn looks like in this harness
     scripted = ScriptedBackend([{"text": "", "tool_calls": [{"name": "calc", "arguments": {"expression": "17 + 25"}}]},
                                 "17 + 25 = 42"])
-    t_ref = Agent(scripted, reg, AgentConfig(max_turns=3, permission_policy="allow_all"), system_prompt=SYS).run(Q)
+    t_ref = Agent(scripted, reg, agent_cfg, system_prompt=SYS).run("What is 17 + 25?")
     print("   scripted reference transcript:\n" + "\n".join("      " + l for l in t_ref.pretty().splitlines()))
 
-    # (b) a tool-SFT'd TinyLM, reused if a checkpoint exists, else trained now from the GRPO model
-    p = existing(f"tool_sft_{TAG}.pt", f"agent_sft_{TAG}.pt", f"capstone_tool_{TAG}.pt", d_model=D_MODEL, parent=paths["grpo"])
-    if p is not None and p.endswith(f"capstone_tool_{TAG}.pt") and \
-            torch.load(p, map_location="cpu").get("extra", {}).get("system_text") != system_text:
-        p = None                                           # trained under a different tool listing: retrain
+    # (b) tool-SFT on the SMALL model: a trace is ~182 tokens and nano's context is 128.
+    # MIXED + - * traces: the model cannot compute 57 * 68 itself, so copying the tool result
+    # is the only way to be right (Result 7); additions alone teach it to skip the result.
+    def trace(x: int, y: int, op: str) -> list[dict]:
+        expr = f"{x} {op} {y}"
+        return [{"role": "system", "content": system_text},
+                {"role": "user", "content": f"What is {expr}?"},
+                {"role": "tool_call", "content": json.dumps({"name": "calc", "arguments": {"expression": expr}})},
+                {"role": "tool_result", "content": str(safe_eval(expr))},
+                {"role": "assistant", "content": f"{expr} = {safe_eval(expr)}"}]
+
+    p = existing(f"capstone_tool_{MODE}.pt", paths["base_small"])
+    if p is not None and _extra(p).get("system_text") != system_text:
+        p = None                                               # trained under a different tool listing: retrain
+    # Lab 21's mixed-trace tool-SFT model (small, same tool listing) records no parent: reuse it only on request
+    p = from_lab("lab21_tool_sft.pt", None, stage="sft-tool-use-mixed", system_prompt=system_text) or p
     if p is None:
-        model = TinyLM.load(paths["grpo"])
-        model.extend_context(512)                          # the tool schema alone is ~130 tokens
+        model = TinyLM.load(paths["base_small"])
+        model.extend_context(512)
         rng = random.Random(3)
         convs = []
-        for _ in range(300):
-            a, b = rng.randint(0, 40), rng.randint(0, 40)
-            convs.append([{"role": "system", "content": system_text},
-                          {"role": "user", "content": f"What is {a} + {b}?"},
-                          {"role": "tool_call", "content": json.dumps({"name": "calc", "arguments": {"expression": f"{a} + {b}"}})},
-                          {"role": "tool_result", "content": str(a + b)},
-                          {"role": "assistant", "content": f"{a} + {b} = {a + b}"}])
-        n_tok = len(tok.encode(chat.render(convs[0], add_generation_prompt=False)))
-        steps = 120 if args.quick else 200
-        # the ordinary SFT loop of Chapter 15 accepts raw conversations (tool_call / tool_result
-        # turns included); only the assistant's turns are in the loss
-        hist = sft_train(model, tok, convs, SFTConfig(steps=steps, batch_size=4, lr=1e-3, warmup_steps=5,
-                                                      log_every=max(1, steps // 4), max_len=512), verbose=True)
+        while len(convs) < TOOL_TRACES:
+            x, y, op = rng.randint(0, 99), rng.randint(0, 99), rng.choice("+-*")
+            if not tasks.in_test_split(x, y):                  # held-out pairs stay held out here too
+                convs.append(trace(x, y, op))
+        n_tok = len(encode_chat(tok, convs[0], add_generation_prompt=False))
+        hist = sft_train(model, tok, convs, SFTConfig(steps=TOOL_STEPS, batch_size=8, lr=1e-3, warmup_steps=10,
+                                                      log_every=max(1, TOOL_STEPS // 4), max_len=512), verbose=True)
         losses = hist.train_loss
-        print(f"   tool-SFT: {len(convs)} traces of {n_tok} tokens, {steps} steps, loss {losses[0]:.3f} -> {losses[-1]:.3f}")
-        p = run_path(f"capstone_tool_{TAG}.pt")
-        model.save(p, TOKENIZER_PATH, extra={"stage": "tool-sft", "parent": _stamp(paths["grpo"]), "system_text": system_text})
-        st.note = f"tool-SFT {steps} steps, loss {losses[0]:.2f} -> {losses[-1]:.2f}"
+        print(f"   tool-SFT: {len(convs)} mixed + - * traces of ~{n_tok} tokens, {TOOL_STEPS} steps, "
+              f"loss {losses[0]:.3f} -> {losses[-1]:.3f}")
+        p = save_stage(model, f"capstone_tool_{MODE}.pt", "tool-sft", paths["base_small"], system_text=system_text,
+                       traces=TOOL_TRACES, steps=TOOL_STEPS)
+        st.note = f"tool-SFT {TOOL_TRACES} traces, {TOOL_STEPS} steps, loss {losses[0]:.2f} -> {losses[-1]:.2f}"
     else:
         model = TinyLM.load(p)
         print(f"   reusing {os.path.basename(p)}")
         st.note = f"reused {os.path.basename(p)}"
     paths["tool"] = p
-    backend = TinyLMBackend(model, tok, max_new_tokens=80)      # a tool-call turn is ~51 tokens
-    probe = backend.complete([{"role": "user", "content": Q}], reg.schemas(), SYS)
-    print(f"   raw generation for {Q!r}: {probe.raw[:100]!r}")
-    t_real = Agent(backend, reg, AgentConfig(max_turns=3, permission_policy="allow_all"), system_prompt=SYS).run(Q)
-    print("   TinyLM transcript:\n" + "\n".join("      " + l for l in t_real.pretty().splitlines()))
-    ex = tasks.TaskExample("add", Q, "17 + 25 = 42", {"answer": 42})
-    called = t_real.tool_calls_made > 0
-    right = tasks.verify(ex, t_real.final_text) == 1.0
-    agent_line = (f"TinyLM {'called the tool' if called else 'did not call the tool'} and its final answer was "
-                  f"{'correct' if right else 'wrong'} ({t_real.final_text[:30]!r})")
+    backend = TinyLMBackend(model, tok, max_new_tokens=80)      # a tool-call turn is ~50 tokens
+
+    # (c) the agent on held-out sums: tool calls and tool results keep plain numbers ("57 + 68")
+    agent_test = tasks.make_examples(N_AGENT, seed=29, tasks=["add"], split="test")
+    called = right = copied = right_expr = 0
+    shown = failed = None
+    t0 = time.perf_counter()
+    for e in agent_test:
+        x, y = e.meta["a"], e.meta["b"]
+        q = f"What is {x} + {y}?"
+        t = Agent(backend, reg, agent_cfg, system_prompt=SYS).run(q)
+        ex = tasks.TaskExample("add", q, f"{x} + {y} = {x + y}", {"answer": x + y, "a": x, "b": y})
+        ok = tasks.verify(ex, t.final_text) == 1.0
+        res = [m["content"] for m in t.messages if m["role"] == "tool_result"]
+        called += t.tool_calls_made > 0
+        right += ok
+        copied += bool(res) and tasks.extract_answer("add", t.final_text) == res[-1].strip()
+        exprs = [c["arguments"].get("expression", "") for m in t.messages for c in m.get("tool_calls", [])]
+        right_expr += f"{x} + {y}" in exprs                    # the call carried the question's operands
+        if shown is None and ok and x + y >= 100:
+            shown = t
+        if failed is None and not ok:
+            failed = t
+    secs = time.perf_counter() - t0
+    shown = shown or t
+    print("   TinyLM transcript (a held-out sum):\n" + "\n".join("      " + l for l in shown.pretty().splitlines()))
+    if failed is not None:
+        print("   one it got wrong:\n" + "\n".join("      " + l for l in failed.pretty().splitlines()))
+    print(f"   tool calls with the question's exact expression: {right_expr}/{N_AGENT}")
+    agent_line = (f"on {N_AGENT} held-out sums the agent called the tool {called}/{N_AGENT} times, copied the tool "
+                  f"result {copied}/{N_AGENT} times and answered correctly {right}/{N_AGENT} times ({secs:.0f}s)")
     print("   " + agent_line)
-    st.note += f"; {agent_line}"
-    check(t_real.stop_reason in ("done", "max_turns"), "the agent loop terminates with a real model behind it")
+    st.note += f"; tool called {called}/{N_AGENT}, correct {right}/{N_AGENT}"
     check(t_ref.final_text == "17 + 25 = 42" and t_ref.tool_calls_made == 1, "the scripted reference agent uses the tool and answers")
+    check(called >= 0.9 * N_AGENT, "the tool-SFT'd small model calls the calculator on ≥ 90% of held-out sums")
+    check(right >= 0.3 * N_AGENT and right <= copied + 1, "its correct answers come from copying the tool result (≥ 30% correct)")
 
 # ============================================================== report
 total = time.perf_counter() - T_LAB
-lines = [f"# Capstone report ({TAG} model, {'quick' if args.quick else 'full'} mode)", "",
-         f"{device_summary()} | load average at start {load:.1f} | total wall-clock {total:.0f}s", "",
+lines = [f"# Capstone report ({MODE} mode)", "",
+         f"{device_summary()} | total wall-clock {total:.0f}s", "",
          "## Stages", "", "| stage | what happened | seconds |", "|---|---|---:|"]
 lines += [f"| {n} | {note} | {s:.1f} |" for n, note, s in stages]
-lines += ["", "## Every checkpoint on the same questions", "",
-          f"{n_all} mixed-task questions (add, sub, reverse, upper, count, first, story_qa), {n_add} addition questions "
-          f"(operands ≤ {MAX_VALUE}), perplexity on held-out Storyland at T={T_EVAL}. Contamination (8-gram) {contam:.2f}.", "",
-          "| stage | checkpoint | acc (all) | acc (add) | perplexity | eval s |", "|---|---|---:|---:|---:|---:|"]
-lines += [f"| {n} | {ck} | {a:.2f} | {b:.2f} | {ppl:.2f} | {s:.0f} |" for n, ck, a, b, ppl, s in rows]
-lines += ["", "## Agent", "", agent_line, ""]
-with open(run_path("capstone_report.md"), "w") as f:
+lines += ["", "## Every checkpoint on the same 200 held-out sums", "",
+          "greedy accuracy (95% bootstrap CI); in --full also sampled accuracy and pass@8 on the first 100 "
+          "(8 samples at T = 1); Storyland validation perplexity.", "",
+          "| stage | checkpoint | model | greedy | 95% CI | sampled | pass@8 | perplexity |",
+          "|---|---|---|---:|---|---:|---:|---:|"]
+lines += [f"| {r['stage']} | {r['ckpt']} | {r['size']} | {r['greedy']:.3f} | [{r['lo']:.2f}, {r['hi']:.2f}] | "
+          f"{fmt(r['sampled'])} | {fmt(r['pass8'], 2)} | {r['ppl']:.2f} |" for r in rows]
+lines += ["", "## Agent (small model, tool-SFT on mixed + - * traces)", "", agent_line, ""]
+report_path = run_path(f"capstone_report_{MODE}.md")
+with open(report_path, "w") as f:
     f.write("\n".join(lines))
 banner("capstone summary")
-print("\n".join(lines[6:6 + len(stages) + 2]))
-print()
-print("\n".join(lines[-len(rows) - 2 - 5:-5]))
-print(f"\nreport written to {os.path.relpath(run_path('capstone_report.md'))}; total {total:.0f}s")
+print("\n".join(lines[4:]))
+print(f"report written to {os.path.relpath(report_path)}; total {total:.0f}s")
 
 fig, axes = plt().subplots(1, 2, figsize=(11, 3.6))
 ax = axes[0]
 x = range(len(rows))
-ax.bar([i - 0.2 for i in x], [r[2] for r in rows], width=0.4, color="#2563eb", label="accuracy (all tasks)")
-ax.bar([i + 0.2 for i in x], [r[3] for r in rows], width=0.4, color="#f59e0b", label="accuracy (addition)")
-ax.set_xticks(list(x)); ax.set_xticklabels([r[0] for r in rows]); ax.set_ylim(0, 1); ax.legend(fontsize=8)
-ax.set_title(f"Lab 29: every stage on the same questions ({TAG})")
+ax.bar(list(x), [r["greedy"] for r in rows], color="#2563eb", label="greedy (200 held-out sums)",
+       yerr=[[r["greedy"] - r["lo"] for r in rows], [r["hi"] - r["greedy"] for r in rows]], capsize=3)
+if not args.quick:
+    ax.plot(list(x), [r["pass8"] for r in rows], "o", color="#f59e0b", label="pass@8 (100)")
+ax.set_xticks(list(x)); ax.set_xticklabels([r["stage"] for r in rows]); ax.set_ylim(0, 1); ax.legend(fontsize=8)
+ax.set_title(f"Lab 29: every checkpoint on the same held-out sums ({MODE})")
 ax = axes[1]
 ax.barh(range(len(stages)), [s for _, _, s in stages], color="#16a34a")
 ax.set_yticks(range(len(stages))); ax.set_yticklabels([n.split(" (")[0][:34] for n, _, _ in stages], fontsize=7)

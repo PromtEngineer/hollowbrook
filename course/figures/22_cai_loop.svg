@@ -16,9 +16,9 @@
   <rect x="270" y="56" width="300" height="150" rx="8" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b"/>
   <text x="420" y="78" text-anchor="middle" font-size="13" font-weight="600" fill="#b45309">stage 1: critique → revise (supervised)</text>
   <g font-size="11" font-family="ui-monospace, monospace">
-    <text x="280" y="102" fill="#0f172a">draft:    "Well, I think it is 12."</text>
+    <text x="280" y="102" fill="#0f172a">draft:    "Well, I think it is 6 2."</text>
     <text x="280" y="122" fill="#dc2626">critique: violates 1 (long), 2 (no eq.)</text>
-    <text x="280" y="142" fill="#16a34a">revision: "7 + 5 = 12"</text>
+    <text x="280" y="142" fill="#16a34a">revision: "2 4 + 3 8 = 6 2"</text>
   </g>
   <text x="420" y="168" text-anchor="middle" font-size="10" fill="#64748b">the model (or, here, a rule) reads a principle,</text>
   <text x="420" y="182" text-anchor="middle" font-size="10" fill="#64748b">finds the violation and rewrites; SFT on revisions</text>
@@ -27,8 +27,8 @@
   <rect x="600" y="56" width="280" height="150" rx="8" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb"/>
   <text x="740" y="78" text-anchor="middle" font-size="13" font-weight="600" fill="#2563eb">stage 2: AI feedback → preferences</text>
   <g font-size="11" font-family="ui-monospace, monospace">
-    <text x="610" y="102" fill="#0f172a">A: "7 + 5 = 12"        score 1.00</text>
-    <text x="610" y="122" fill="#0f172a">B: "12"                 score 0.50</text>
+    <text x="610" y="102" fill="#0f172a">A: "2 4 + 3 8 = 6 2"   score 1.00</text>
+    <text x="610" y="122" fill="#0f172a">B: "6 2"               score 0.50</text>
     <text x="610" y="142" fill="#0f172a">→ pair (chosen = A, rejected = B)</text>
   </g>
   <text x="740" y="168" text-anchor="middle" font-size="10" fill="#64748b">an AI judge scores each sample against the</text>

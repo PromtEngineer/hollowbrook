@@ -10,7 +10,8 @@ What you will see:
   4. that user text containing a fake "<|assistant|>" is spelled out as ordinary tokens, never as the control id;
   5. ``chat.collate`` shifting a batch by one so the mask lines up with the targets;
   6. the base model answering a chat prompt (badly) — and, if Lab 15 has already saved an SFT
-     checkpoint, the same prompt answered after SFT.
+     checkpoint, the same prompts answered after SFT;
+  7. the mask over a 500-example instruction set (arithmetic spelled one digit per token).
 """
 from _common import setup, check, banner, section, done
 
@@ -116,17 +117,17 @@ check(m[0, len(ids) - 1:].sum() == 0, "padding positions have mask 0")
 section("6. does the base model follow the format? (greedy decoding)")
 model, _ = get_base_model(quick=args.quick, verbose=False)
 print(f"base model: {model.num_params():,} non-embedding params")
-questions = ["Write in capitals: kite", "Reverse the word: lamp", "What is 23 + 45?"]
+questions = ["Write in capitals: kite", "Reverse the word: lamp", "What is 2 3 + 4 5?"]   # arithmetic is spelled one digit per token (Chapter 15)
+MAX_NEW = 24                                   # "2 3 + 4 5 = 6 8" is 13 tokens, plus <|end|>
 raw = generate(model, tok, "Mia had a red kite. She", max_new_tokens=16, temperature=0.0)
 print(f"plain text continuation: 'Mia had a red kite. She' -> {raw!r}")
 base_answers = {}
 t0 = time.perf_counter()
 for q in questions:
-    base_answers[q] = respond(model, tok, q, max_new_tokens=16)
+    base_answers[q] = respond(model, tok, q, max_new_tokens=MAX_NEW)
     print(f"  base   | {q!r:<28} -> {base_answers[q]!r}")
 print(f"  ({time.perf_counter() - t0:.1f}s for three answers)")
 check(base_answers["Write in capitals: kite"] != "KITE", "the base model does not answer the format (it was never shown a conversation)")
-ends_properly = tok.encode(render(messages[:2]) + base_answers["Write in capitals: kite"] + END)
 print("what the answer WOULD have to look like to count:", repr("KITE"), "then <|end|>")
 
 sft_path = run_path("sft_nano.pt" if args.quick else "sft_small.pt")
@@ -134,10 +135,10 @@ if os.path.exists(sft_path):
     sft_model = TinyLM.load(sft_path)
     print(f"found {os.path.relpath(sft_path)} (saved by Lab 15): same questions after SFT")
     hits, formatted = 0, 0
-    for q, want in zip(questions, ["KITE", "pmal", "23 + 45 = 68"]):
-        a = respond(sft_model, tok, q, max_new_tokens=16)
+    for q, want in zip(questions, ["KITE", "pmal", "2 3 + 4 5 = 6 8"]):
+        a = respond(sft_model, tok, q, max_new_tokens=MAX_NEW)
         hits += a == want
-        formatted += 0 < len(tok.encode(a, allowed_special=False)) < 16      # short, one answer, then <|end|>
+        formatted += 0 < len(tok.encode(a, allowed_special=False)) < MAX_NEW  # short, one answer, then <|end|>
         print(f"  SFT    | {q!r:<28} -> {a!r}   {'✓' if a == want else '✗'} (want {want!r})")
     print(f"  correct: {hits}/3 | in the format (an answer, then <|end|>): {formatted}/3")
     check(formatted == 3, "the SFT model answers in the format: a short reply then <|end|> (accuracy is Lab 15's business)")
@@ -146,7 +147,11 @@ else:
 
 # ------------------------------------------------------------ 7. the whole dataset, by the numbers
 section("7. the mask over a real instruction set")
-exs = make_examples(500, seed=0, tasks=["upper", "reverse", "add", "count"])
+exs = make_examples(500, seed=0, tasks=["upper", "reverse", "add", "count"], split="train")
+add_ex = next(ex for ex in exs if ex.task == "add")
+a_ids, a_mask = build_sft_example(tok, add_ex.messages())
+print("an addition example:", describe_mask(tok, a_ids, a_mask).split("<|assistant|>")[-1],
+      f"({sum(a_mask)} trainable tokens: digits, the spaces between them, and <|end|>)")
 data = [build_sft_example(tok, ex.messages()) for ex in exs]
 n_tok = sum(len(i) for i, _ in data)
 n_tr = sum(sum(mk) for _, mk in data)

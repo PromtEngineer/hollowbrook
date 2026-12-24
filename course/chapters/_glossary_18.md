@@ -15,3 +15,4 @@
 - **importance weight** — the ratio π_θ/π_old that corrects a gradient computed under the current policy for samples drawn from an older one, allowing sample re-use (Ch. 18)
 - **contextual bandit** — an RL problem with one decision per episode and a context (the prompt); the structure of single-answer LLM RL (Ch. 18)
 - **environment dynamics** — how the state changes after an action; for a language model, deterministic: the chosen token is appended to the prefix (Ch. 18)
+- **per-prompt baseline** — a baseline equal to the mean reward of the answers sampled for the same prompt, an estimate of that prompt's expected reward; GRPO's group mean is one (Ch. 18)

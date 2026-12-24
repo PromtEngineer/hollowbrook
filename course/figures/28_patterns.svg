@@ -59,16 +59,17 @@
   <rect x="20" y="380" width="110" height="50" rx="8" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
   <text x="75" y="401" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">generator</text>
   <text x="75" y="417" text-anchor="middle" font-size="9.5" fill="#64748b">task + last critique</text>
-  <rect x="220" y="380" width="110" height="50" rx="8" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="1.5"/>
-  <text x="275" y="401" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">evaluator</text>
-  <text x="275" y="417" text-anchor="middle" font-size="9.5" fill="#64748b">task + candidate only</text>
-  <line x1="130" y1="395" x2="218" y2="395" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <text x="174" y="390" text-anchor="middle" font-size="9.5" fill="#64748b">candidate</text>
-  <line x1="220" y1="418" x2="132" y2="418" stroke="#dc2626" stroke-width="1.4" marker-end="url(#arrowred)"/>
-  <text x="174" y="432" text-anchor="middle" font-size="9.5" fill="#dc2626">critique (or ACCEPT → stop)</text>
-  <rect x="220" y="450" width="110" height="40" rx="8" fill="#16a34a" fill-opacity="0.12" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="5 3"/>
-  <text x="275" y="467" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">accept_fn</text>
-  <text x="275" y="482" text-anchor="middle" font-size="9.5" fill="#16a34a">a program (tests) as judge</text>
+  <rect x="230" y="380" width="110" height="50" rx="8" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="285" y="401" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">evaluator</text>
+  <text x="285" y="417" text-anchor="middle" font-size="9.5" fill="#64748b">task + candidate only</text>
+  <line x1="130" y1="395" x2="228" y2="395" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="180" y="390" text-anchor="middle" font-size="9.5" fill="#64748b">candidate</text>
+  <line x1="230" y1="418" x2="132" y2="418" stroke="#dc2626" stroke-width="1.4" marker-end="url(#arrowred)"/>
+  <text x="180" y="431" text-anchor="middle" font-size="9.5" fill="#dc2626">critique</text>
+  <text x="180" y="443" text-anchor="middle" font-size="9.5" fill="#dc2626">(or ACCEPT → stop)</text>
+  <rect x="222" y="450" width="126" height="40" rx="8" fill="#16a34a" fill-opacity="0.12" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="285" y="467" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">accept_fn</text>
+  <text x="285" y="482" text-anchor="middle" font-size="9.5" fill="#16a34a">a program (tests) as judge</text>
   <text x="175" y="515" text-anchor="middle" font-size="9.5" fill="#2563eb">the evaluator never sees the generator's reasoning: fresh eyes</text>
   <text x="175" y="529" text-anchor="middle" font-size="9.5" fill="#dc2626">risk: a sycophantic evaluator accepts round 1 (lab: the wrong median)</text>
 
@@ -106,8 +107,8 @@
   <text x="785" y="476" text-anchor="middle" font-size="9.5" fill="#64748b">or an A2A task object (2026)</text>
   <line x1="730" y1="404" x2="745" y2="438" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow)"/>
   <line x1="825" y1="438" x2="840" y2="404" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <text x="723" y="425" font-size="9" fill="#64748b">writes</text>
-  <text x="835" y="425" font-size="9" fill="#64748b">reads</text>
+  <text x="731" y="425" text-anchor="end" font-size="9" fill="#64748b">writes</text>
+  <text x="840" y="425" font-size="9" fill="#64748b">reads</text>
   <text x="785" y="515" text-anchor="middle" font-size="9.5" fill="#2563eb">the hand-off is a document, so it can be checked</text>
   <text x="785" y="529" text-anchor="middle" font-size="9.5" fill="#dc2626">risk: runaway cost — each reader re-reads it all</text>
 

@@ -77,7 +77,7 @@
     <text x="755" y="311">4-D (TP·PP·EP·DP) +</text><text x="755" y="325">CP; fault tolerance</text>
 
     <!-- post-training -->
-    <text x="155" y="366">SFT · DPO · GRPO · OPD</text><text x="155" y="380">on 7 toy tasks, minutes</text>
+    <text x="155" y="366">SFT · DPO · GRPO · OPD</text><text x="155" y="380">on digit-by-digit sums</text>
     <text x="305" y="366">SFT + a little GRPO</text><text x="305" y="380">on GSM8K</text>
     <text x="455" y="366">RLVR on math/code;</text><text x="455" y="380">DAPO/Dr.GRPO/GSPO fixes</text>
     <text x="605" y="366">async rollouts, container</text><text x="605" y="380">envs, rubric/judge rewards</text>

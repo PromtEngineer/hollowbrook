@@ -2,12 +2,12 @@
 
 **Part III · ~3 hours · Prerequisites: Chapters 4, 15, 17**
 
-> 🎯 Goal: Derive the policy-gradient update and explain PPO's clipping and the KL penalty.
+> 🎯 Goal: Derive the policy-gradient update, use it to improve a model on problems it has never seen, and explain PPO's clipping and the KL penalty.
 > 🧪 Lab: `labs/lab18_reinforce.py` · 🎛️ Interactive: `interactive/18_policy_gradient.html`
 
 ## Why this matters
 
-Everything the model has learned so far came from a target: the next token of a document (pretraining), the next token of a demonstration (SFT), or a pair of answers someone ranked (DPO). None of those lets the model learn from its *own* attempts. Suppose TinyLM answers "What is 13 + 8?" with "13 + 8 = 20". No dataset contains that exact mistake, but a verifier can score it (0) and can score the alternative "13 + 8 = 21" (1). **Reinforcement learning (RL)** is the family of methods that turn such scores on the model's own samples into gradient steps. It is the mechanism behind every 2025–2026 reasoning model, and the idea is smaller than its reputation: sample an answer, score it, make higher-scoring answers more likely. The complications, and this chapter is mostly about them, come from one fact: a single sample is a very noisy estimate of how good the policy is, and the noise, not the idea, is what most of the machinery (baselines, advantages, clipping, KL penalties) exists to control.
+Everything the model has learned so far came from a target: the next token of a document (pretraining), the next token of a demonstration (SFT), or a pair of answers someone ranked (DPO). None of those lets the model learn from its *own* attempts. Suppose TinyLM answers "What is 1 3 + 9 2?" with `1 3 + 9 2 = 1 1 5`. No dataset contains that exact mistake, but a program can score it (0) and can score the alternative `1 3 + 9 2 = 1 0 5` (1). **Reinforcement learning (RL)** is the family of methods that turn such scores on the model's own samples into gradient steps. It is the mechanism behind every 2025–2026 reasoning model, and the idea is smaller than its reputation: sample an answer, score it, make higher-scoring answers more likely. In this chapter's lab that idea alone, with no labels and no reward model, takes the Chapter 15 student (48% right on sums it has never seen, and out of useful labels) to 54.5% in 200 steps and 61.5% in 300. The complications, and this chapter is mostly about them, come from one fact: a single sample is a very noisy estimate of how good the policy is, and the noise, not the idea, is what most of the machinery (baselines, advantages, clipping, KL penalties) exists to control.
 
 ## The idea in pictures 📐
 
@@ -31,7 +31,7 @@ The degeneracies: the environment does nothing except append tokens, and the rew
 
 ![REINFORCE on a language model: sample, score, push whole answers up or down](../figures/18_policy_gradient.svg)
 
-The figure shows one step of REINFORCE, the simplest policy-gradient method. The prompt "What is 7 + 5?" is the state. The policy samples three complete answers at temperature 1. A verifier scores each one at the end: 1, 0, 1. The **baseline** b = 0.67 is the mean reward of the batch, and the **advantage** A = R − b of each answer is how much better than expected it was: +0.33, −0.67, +0.33. The update, in the purple band, is the sum over answers of advantage times the gradient of the answer's log-probability. Every token of a positive-advantage answer is pushed up by the same amount, and every token of a negative-advantage answer is pushed down, including tokens like "7 + 5 =" that all three answers share. Two facts to hold on to from the figure: without the baseline, the wrong answer would receive no update at all (0 × anything), and correct answers would all be pushed up equally hard regardless of how routine they are; and nothing in the update says *which* token made an answer right, only that the whole answer was.
+The figure shows one step of REINFORCE, the simplest policy-gradient method. The prompt "What is 7 + 5?" is the state. The policy samples three complete answers at temperature 1, written one digit per token as everywhere in Part III. A verifier scores each one at the end: 1, 0, 1. The **baseline** b = 0.67 is the mean reward of the three samples, and the **advantage** A = R − b of each answer is how much better than expected it was: +0.33, −0.67, +0.33. The update, in the purple band, is the sum over answers of advantage times the gradient of the answer's log-probability. Every token of a positive-advantage answer is pushed up by the same amount, and every token of a negative-advantage answer is pushed down, including tokens like "7 + 5 = 1" that all three answers share. Two facts to hold on to from the figure: without the baseline, the wrong answer would receive no update at all (0 × anything), and correct answers would all be pushed up equally hard regardless of how routine they are; and nothing in the update says *which* token made an answer right, only that the whole answer was.
 
 ### Why the update needs a brake
 
@@ -54,7 +54,7 @@ flowchart LR
     U --> P
 ```
 
-Read the flow as a loop: the policy samples answers to a batch of prompts, the reward model scores them, the update pushes the policy toward high-reward answers while the KL penalty pulls it back toward the reference, and the loop repeats. Everything in this chapter lives inside the "policy update" box.
+Read the flow as a loop: the policy samples answers to a batch of prompts, the reward model (or, in this chapter's lab, a verifier) scores them, the update pushes the policy toward high-reward answers while the KL penalty pulls it back toward the reference, and the loop repeats. Everything in this chapter lives inside the "policy update" box.
 
 An analogy: REINFORCE is a coach who watches an athlete attempt a routine, hears the judges' score, and says "do more of everything you did in that attempt" or "less of everything". The limit: a coach who has watched two attempts can say which was better; REINFORCE on a single sample, with no baseline, can only say "that was worth 7", which is useless without knowing what a normal attempt scores.
 
@@ -68,8 +68,7 @@ from llm import rl, chat, tasks
 from llm.rl import (token_logprobs, response_mask, reinforce_loss, kl_estimators,
                     ppo_clip_loss, masked_mean)
 from llm.generate import sample_group
-from llm.model import TinyLM
-from llm.pipeline import get_tokenizer, run_path
+from llm.pipeline import get_add_sft
 ```
 
 ### Step 1: the objective and the score-function trick
@@ -98,23 +97,22 @@ so the gradient of the log-probability is what ordinary backpropagation of the t
 
 ### Step 2: the log-probabilities of a sampled answer
 
-Two helpers produce the ingredients. `token_logprobs(model, ids)` runs the model on `ids[:, :-1]` and picks out log π of each actual next token, returning `(B, T−1)`. `response_mask` marks which of those positions belong to the generated answer (after the prompt, up to and including the first `<|end|>`, never padding):
+Two helpers produce the ingredients. `token_logprobs(model, ids)` runs the model on `ids[:, :-1]` and picks out log π of each actual next token, returning `(B, T−1)`. `response_mask` marks which of those positions belong to the generated answer (after the prompt, up to and including the first `<|end|>`, never padding). The model is the Chapter 15 student, `get_add_sft("student")`: TinyLM-nano after SFT on 500 labelled sums, the starting point of Chapters 17–20.
 
 ```python
-tok = get_tokenizer()
-model = TinyLM.load(run_path("lab17_sft_nano.pt"))
+model, tok = get_add_sft("student")                                           # cached in runs/
 pad_id, end_id = tok.special_tokens["<|pad|>"], tok.special_tokens["<|end|>"]
-ex = tasks.make_examples(1, seed=1, tasks=["add"], max_value=20)[0]
-prompt_ids = tok.encode(chat.render(ex.messages(with_answer=False)))          # ends in <|assistant|>
-ids = sample_group(model, prompt_ids, n=4, max_new_tokens=12, stop_ids=[end_id], pad_id=pad_id, seed=0)
-print(ids.shape)                                                              # (4, 67): 4 answers, prompt 55 + 12 new
-logps = token_logprobs(model, ids)                                            # (4, 66), gradients flow
-mask = response_mask(ids, len(prompt_ids), pad_id, end_id)                    # (4, 66), 1.0 on answer tokens
-print(mask.sum(-1))                                                           # tensor([8., 8., 12., 8.]): "a + b = c" + <|end|>, one ran to the limit
-print((logps * mask).sum(-1))                                                 # tensor([-5.98, -1.37, -44.89, -10.10]) = log π(answer)
+ex = tasks.make_examples(1, seed=4, tasks=["add"], split="train")[0]          # "What is 1 3 + 9 2?"
+prompt_ids = chat.encode_chat(tok, ex.messages(with_answer=False))            # ends in <|assistant|>
+ids = sample_group(model, prompt_ids, n=4, max_new_tokens=24, stop_ids=[end_id], pad_id=pad_id, seed=0)
+print(ids.shape)                                                              # torch.Size([4, 75]): 4 answers, prompt 59 tokens + 16 new
+logps = token_logprobs(model, ids)                                            # (4, T-1), gradients flow
+mask = response_mask(ids, len(prompt_ids), pad_id, end_id)                    # (4, T-1), 1.0 on answer tokens
+print(mask.sum(-1))                                                           # tensor([16., 16., 16., 16.]): "1 3 + 9 2 = 1 0 5" is 15 tokens, + <|end|>
+print((logps * mask).sum(-1))                                                 # tensor([-0.7600, -0.7600, -0.8635, -0.8635]) = log π(answer)
 ```
 
-The shift by one is the usual next-token alignment: position t−1 of `logps` scores token t of `ids`. The mask includes `<|end|>` because the model must learn to stop.
+The shift by one is the usual next-token alignment: position t−1 of `logps` scores token t of `ids`. The mask includes `<|end|>` because the model must learn to stop, and it counts the space tokens between digits: the tokenizer writes "1 3" as three tokens, `1`, a space, `3`.
 
 ### Step 3: REINFORCE with a baseline
 
@@ -126,24 +124,25 @@ Read this as: "for each sampled answer, add up its tokens' log-probabilities, mu
 
 ```python
 answers = [tok.decode(rl.split_completion(r, len(prompt_ids), pad_id, end_id)) for r in ids.tolist()]
-print(answers)                            # ['2 + 9 = 10', '2 + 8 = 10', 'y and rope orange cake ...', '1 + 7 = 13']
-rewards = torch.tensor([tasks.verify(ex, a) for a in answers])               # tensor([1., 1., 0., 0.])
-loss = reinforce_loss(logps, mask, rewards, baseline=rewards.mean())         # tensor(-5.96): A = [+.5, +.5, -.5, -.5]
-loss.backward()                                                               # pushes answers 0 and 1 up, 2 and 3 down
-print([tasks.strict_verify(ex, a) for a in answers])                          # [0.0, 1.0, 0.0, 0.0]
+print(answers)                            # ['1 3 + 9 2 = 1 1 5', '1 3 + 9 2 = 1 1 5', '1 3 + 9 2 = 1 0 5', '1 3 + 9 2 = 1 0 5']
+rewards = torch.tensor([tasks.strict_verify(ex, a) for a in answers])        # tensor([0., 0., 1., 1.])
+loss = reinforce_loss(logps, mask, rewards, baseline=rewards.mean())         # tensor(0.0259): A = [-.5, -.5, +.5, +.5]
+loss.backward()                                                               # pushes the two right answers up, the two wrong down
 ```
 
-The prompt was "What is 2 + 8?". Two of the four samples are rewarded, so with the batch-mean baseline of 0.5 the two correct answers get advantage +0.5 and the two wrong ones −0.5, and the loss is the advantage-weighted sum of the four log-probabilities: −0.5·(−5.98 − 1.37) + 0.5·(−44.89 − 10.10), divided by 4. Look at the first rewarded answer, though: `'2 + 9 = 10'` misquotes the question. `tasks.verify` grades only the last number, so it pays 1.0 for it, and REINFORCE will now push that string up as hard as the genuine `'2 + 8 = 10'`. `tasks.strict_verify` also requires the restated operands to match the question and rejects it. Which grader you plug in *is* the reward function, and the lab below shows the policy learning to exploit the lenient one. One more thing to notice: had all four samples been wrong (as they are for other seeds), every advantage would be 0, the loss exactly 0 and the step would teach nothing. A batch with no variation in reward carries no information about *which* answers are better; Chapter 19's dynamic sampling exists to skip such batches rather than spend an update on them.
+The prompt was "What is 1 3 + 9 2?". Two samples forget the carry (`1 1 5`) and two get it right (`1 0 5`), so with the mean reward 0.5 as the baseline the wrong answers get advantage −0.5 and the right ones +0.5, and the loss is −¼·[−0.5·(−0.76)·2 + 0.5·(−0.8635)·2] = 0.0259. Look at the log-probabilities from Step 2: the student finds the wrong answer slightly *more* likely (−0.76) than the right one (−0.86). That is a model that has seen 500 labelled sums and half-learned the carry; no further label will be added, and the only thing that can tell it which of its two habits is right is the checker. The gradient of this loss pushes the `1 0 5` tokens up and the `1 1 5` tokens down.
+
+Which grader you plug in *is* the reward function. `tasks.strict_verify` pays only when the restated operands, the operator and the answer all match the question; `tasks.verify` reads only the number after the last `=`, so it also pays for `8 + 8 = 1 5` as an answer to "What is 8 + 7?" (the lab finds such samples). REINFORCE raises the probability of whatever it is paid for, so with the lenient grader it would push that string up as hard as the right one. One more thing to notice: had all four samples been right, or all four wrong (as happens for most prompts with other seeds), every advantage would be 0, the loss exactly 0 and the step would teach nothing. A group with no variation in reward carries no information about *which* answers are better; Chapter 19's dynamic sampling skips such groups rather than spend an update on them.
 
 Why is subtracting a baseline allowed? Because the expected value of b·∇log π_θ(y) is zero for any constant b:
 
 $$\mathbb{E}_{y \sim \pi_\theta}\big[\nabla_\theta \log \pi_\theta(y)\big] = \sum_y \pi_\theta(y)\frac{\nabla_\theta \pi_\theta(y)}{\pi_\theta(y)} = \nabla_\theta \sum_y \pi_\theta(y) = \nabla_\theta 1 = 0$$
 
-Read this as: "the probabilities of all answers sum to one, and the gradient of a constant is zero, so on average the score function points nowhere." A baseline therefore changes no expected gradient, only the spread of the individual estimates. The quantity R − b is the **advantage**: the reward relative to what was expected. The best constant baseline is close to the expected reward; a **value function** V(s), a learned estimate of the expected reward from a state, is what PPO in the classic RLHF setup uses (a second network, the *critic*); Chapter 19's GRPO uses the mean reward of a group of samples for the same prompt, which needs no extra network.
+Read this as: "the probabilities of all answers sum to one, and the gradient of a constant is zero, so on average the score function points nowhere." A baseline therefore changes no expected gradient, only the spread of the individual estimates. The quantity R − b is the **advantage**: the reward relative to what was expected. The best constant baseline is close to the expected reward *for that prompt*, which is why the lab uses a **per-prompt baseline**, the mean reward of the G answers sampled for the same prompt; one baseline shared by a whole batch of easy and hard prompts is, the lab shows, much worse. A **value function** V(s), a learned estimate of the expected reward from a state, is what PPO in the classic RLHF setup uses (a second network, the *critic*); Chapter 19's GRPO keeps the per-prompt group mean and divides by the group's standard deviation, which needs no extra network.
 
 ### Step 4: why variance is the enemy
 
-The estimate R·∇log π from one sample is unbiased but wild. Consider the bandit in the lab: five arms, hidden success probabilities 0.25 to 0.90, softmax policy. With no baseline, a reward of 0 produces no update and a reward of 1 produces a big one, so the update is either nothing or a lurch; with a running-mean baseline every sample carries information ("better or worse than usual?"). The lab computes both the expected update (identical in both cases) and E‖g‖² (much smaller with the baseline) exactly, since the bandit is discrete. For a language model the situation is worse: the "arms" are all V^T token sequences, each sample touches every parameter, and a single lucky sample can move the policy a long way. Everything from here on is variance control.
+The estimate R·∇log π from one sample is unbiased but wild. Consider the bandit in the lab: five arms, hidden success probabilities 0.25 to 0.90, softmax policy. With no baseline, a reward of 0 produces no update and a reward of 1 produces a big one, so the update is either nothing or a lurch; with a running-mean baseline every sample carries information ("better or worse than usual?"). The lab computes both the expected update (identical in both cases) and E‖g‖² (much smaller with the baseline) exactly, since the bandit is discrete. For a language model the situation is worse: the "arms" are all V^T token sequences, each sample touches every parameter, and a single unusual sample can move the policy a long way. Everything from here on is variance control.
 
 ### Step 5: PPO clipping
 
@@ -180,14 +179,14 @@ Read them as: "k₁ is the raw log-ratio, unbiased but noisy and often negative;
 ```python
 lp, ref_lp = torch.tensor([-1.0, -2.0, -0.5]), torch.tensor([-1.2, -1.5, -0.5])
 print(kl_estimators(lp, ref_lp))
-# {'k1': tensor([ 0.2, -0.5,  0.0]), 'k2': tensor([0.02, 0.125, 0.0]), 'k3': tensor([0.0187, 0.1487, 0.0])}
+# {'k1': tensor([ 0.2000, -0.5000, -0.0000]), 'k2': tensor([0.0200, 0.1250, 0.0000]), 'k3': tensor([0.0187, 0.1487, 0.0000])}
 ```
 
-Two clarifications beginners ask for. The DPO chapter measured against π_ref and PPO measures against π_old *and* π_ref: π_old is the policy from a few steps ago (the sampler) and only governs the clip; π_ref is the SFT model and never changes. And whether to include the KL term at all is a 2025–2026 debate: DAPO and Dr. GRPO drop it (β = 0) for verifiable-reward training, on the grounds that the verifier cannot be gamed the way a reward model can and the policy *should* be allowed to move far; `GRPOConfig.kl_coef` defaults to 0 for that reason.
+Two clarifications beginners ask for. The DPO chapter measured against π_ref and PPO measures against π_old *and* π_ref: π_old is the policy from a few steps ago (the sampler) and only governs the clip; π_ref is the SFT model and never changes. And whether to include the KL term at all is a 2025–2026 debate: DAPO and Dr. GRPO drop it (β = 0) for verifiable-reward training, on the grounds that a strict verifier cannot be gamed the way a reward model can and the policy *should* be allowed to move far; `GRPOConfig.kl_coef` defaults to 0 for that reason.
 
 ### Step 7: why LLM RL is a bandit problem, and what that buys
 
-In a game or robot, actions have consequences the agent observes: the state changes, rewards trickle in, and a method must estimate the value of intermediate states to assign credit through time. For an LLM answering a prompt, the "state" after t tokens is fully determined by the tokens the model itself chose, no reward arrives until `<|end|>`, and the episode ends. That makes each prompt a **contextual bandit**: choose an arm (an answer), observe a reward, repeat, with the prompt as the context. Two things follow. First, the elaborate value-estimation machinery of deep RL (temporal-difference learning and generalised advantage estimation, which are methods for estimating how good an *intermediate* state is from the rewards that follow it) is mostly unnecessary; a per-prompt baseline is enough, which is why GRPO could drop PPO's critic. Second, credit assignment *within* an answer, which token was the mistake, is not solved by any of this: every token of an answer gets the whole answer's advantage. Process reward models (graders that score each intermediate step of an answer rather than only its end) and per-turn rewards (Chapter 21) are attempts to put structure back.
+In a game or robot, actions have consequences the agent observes: the state changes, rewards trickle in, and a method must estimate the value of intermediate states to assign credit through time. For an LLM answering a prompt, the "state" after t tokens is fully determined by the tokens the model itself chose, no reward arrives until `<|end|>`, and the episode ends. That makes each prompt a **contextual bandit**: choose an arm (an answer), observe a reward, repeat, with the prompt as the context. Two things follow. First, the elaborate value-estimation machinery of deep RL (temporal-difference learning and generalised advantage estimation, which are methods for estimating how good an *intermediate* state is from the rewards that follow it) is mostly unnecessary; a per-prompt baseline is enough, which is why GRPO could drop PPO's critic. Second, credit assignment *within* an answer, which token was the mistake, is not solved by any of this: in `1 3 + 9 2 = 1 1 5` only the middle answer digit is wrong (the missing carry), yet every token of the answer, the correctly copied operands included, gets the whole answer's advantage. Process reward models (graders that score each intermediate step of an answer rather than only its end) and per-turn rewards (Chapter 21) are attempts to put structure back.
 
 ### Step 8: the classic RLHF recipe (InstructGPT, 2022)
 
@@ -196,11 +195,11 @@ Putting the pieces in order: (1) SFT on demonstrations; (2) collect comparisons 
 ## Worked example 🧪
 
 ```bash
-python3 labs/lab18_reinforce.py            # quick: nano model, ~100 s on an idle laptop CPU (405 s on our shared box); the warm start comes from Lab 17
-python3 labs/lab18_reinforce.py --full     # small model, 30 REINFORCE steps; see the timing note below
+python3 labs/lab18_reinforce.py            # quick: 200 REINFORCE steps, 157 s on our 4-core CPU
+python3 labs/lab18_reinforce.py --full     # 300 steps plus two comparison runs, 383 s
 ```
 
-### Quick mode (nano)
+### The bandit
 
 The bandit comes first because everything about it can be computed exactly. Five arms with hidden success probabilities 0.25–0.90, a softmax policy over five logits, α = 0.2, 600 steps, 20 trials per setting:
 
@@ -211,28 +210,74 @@ The bandit comes first because everything about it can be computed exactly. Five
    at a fixed policy, baseline b=E[r] : E[update] = [-0.047 -0.031 -0.008  0.014  0.071]  E||g||^2 = 0.187  Var = 0.179
 ```
 
-The two E[update] rows are identical to three decimals, as Step 3 promised: the baseline is invisible in expectation. The variance is 2.6× smaller with it. The median convergence time barely differs (176 vs 199 steps: the expected drift dominates an easy bandit), but the *tail* does: two of twenty no-baseline runs lock onto a wrong arm and never recover, none with the baseline. A lurch of α·1·(1 − π_a) on a lucky pull of a bad arm early on is what a baseline prevents. (This is also the interactive's Challenge.)
+The two E[update] rows are identical to three decimals, as Step 3 promised: the baseline is invisible in expectation. The variance is 2.6× smaller with it. The median convergence time barely differs (176 vs 199 steps: the expected drift dominates an easy bandit), but the *tail* does: two of twenty no-baseline runs lock onto a wrong arm and never recover, none with the baseline. A lurch of α·1·(1 − π_a) on a lucky pull of a bad arm early on is what a baseline prevents. The full run's 40 trials tell the same story (3 of 40 no-baseline runs stuck, none of 40 with the baseline).
 
-Then REINFORCE on TinyLM, six prompts, eight samples each, twelve steps:
+### REINFORCE on TinyLM, measured on sums it has never seen
 
-```
-   6 prompts x 8 samples per step, 12 steps, lr 0.0001; log pi(correct) before: -2.78
-   step   0 | mean reward 0.104 | log pi(reference answer)  -2.80 | grad norm 4.33 | 1s
-   step   6 | mean reward 0.250 | log pi(reference answer)  -2.70 | grad norm 4.24 | 3s
-   step  11 | mean reward 0.312 | log pi(reference answer)  -2.68 | grad norm 5.15 | 6s
-   mean reward, first 3 steps 0.160 -> last 3 steps 0.243; log pi(reference answer) -2.78 -> -2.68
-   rewarded samples in the last batch (what REINFORCE actually pushed up): ['8 + 8 = 10', '6 + 17 = 10', '2 + 20 = 10', '2 + 8 = 10', '11 + 11 = 10']
-   of the 15 rewarded samples, tasks.strict_verify (operands must match the question) accepts 3
-```
-
-The sampled reward rises from 0.16 to 0.24 in twelve steps, and the log-probability of the *reference* answers edges up by 0.1 nats. The last two lines are the ones to remember: REINFORCE raised the probability of whatever *it* sampled and the verifier accepted, and four of the five samples shown misquote the operands; across the whole batch, only 3 of the 15 rewarded samples survive `tasks.strict_verify`. `tasks.verify` grades only the last number, so `8 + 8 = 10` is a rewarded answer to "What is 2 + 8?", and twelve steps were enough for the policy to drift toward writing `= 10` regardless of the question. The policy is not being taught the reference string; it is being taught its own rewarded behaviour, blind spots of the grader included. Chapter 17's Goodhart lesson, now in the RL loop; exercise 7 asks you to re-run this section with the strict grader.
+The student starts at 48% on 200 held-out sums (test split: no training step in the course ever sees them). REINFORCE samples 16 answers to each of 8 unlabelled training prompts per step, rewards each with `tasks.strict_verify`, subtracts the per-prompt baseline, and takes an AdamW step at lr 1e-4. The prompts come with no answers attached; the only supervision is the checker. Quick mode, 200 steps:
 
 ```
-   no baseline : ||mean grad|| 0.698 | mean ||g_i - mean||^2 (variance) 0.512
-   baseline    : ||mean grad|| 0.681 | mean ||g_i - mean||^2 (variance) 0.537
+   held-out greedy accuracy [SFT student]: 0.480  95% CI [0.41, 0.55]  (n=200)
+   8 prompts x 16 samples per step, 200 steps, lr 0.0001, baseline = mean reward of each prompt's 16 samples
+   log pi(reference answer) on 64 held-out sums before: -3.06
+   step   0 | mean reward 0.297 | held-out log pi(reference answer)  -3.01 | grad norm 6.71 | 1s
+   step  33 | mean reward 0.422 | held-out log pi(reference answer)  -3.70 | grad norm 12.08 | 23s
+   step  99 | mean reward 0.312 | held-out log pi(reference answer)  -3.40 | grad norm 8.58 | 67s
+   step 165 | mean reward 0.727 | held-out log pi(reference answer)  -2.85 | grad norm 10.13 | 110s
+   step 199 | mean reward 0.641 | held-out log pi(reference answer)  -2.73 | grad norm 7.96 | 133s
+   mean sampled reward, first 20 steps 0.414 -> last 20 steps 0.473   [134s]
+   held-out greedy accuracy [after 200 REINFORCE steps]: 0.545  95% CI [0.48, 0.61]  (n=200)
 ```
 
-On TinyLM the five-batch variance estimate did *not* fall with the batch-mean baseline this time. With rewards that are mostly 0, the baseline is about 0.2 and the two estimators are nearly the same; five batches cannot resolve the difference. The bandit's exact computation is the reliable statement; the TinyLM measurement is there so you see how noisy such estimates are in practice.
+Read three things. The per-step reward jumps around (0.30, 0.42, 0.31, 0.73) because each step sees 8 different prompts, some easy and some hard; the 20-step averages, 0.414 → 0.473, are the trend. The held-out log-probability of the correct answer first *falls* (−3.06 → −3.70 at step 33) and only then climbs past its start (−2.73): Step 4's variance, seen in a real run. And held-out greedy accuracy rises from 48.0% to 54.5% with no labels, but the 95% intervals overlap, so at 200 steps this is a trend rather than proof. The full run repeats it for 300 steps and settles it:
+
+```
+   8 prompts x 16 samples per step, 300 steps, lr 0.0001, baseline = mean reward of each prompt's 16 samples
+   step   0 | mean reward 0.297 | held-out log pi(reference answer)  -3.01 | grad norm 6.71 | 1s
+   step 100 | mean reward 0.109 | held-out log pi(reference answer)  -3.41 | grad norm 4.42 | 46s
+   step 200 | mean reward 0.672 | held-out log pi(reference answer)  -2.72 | grad norm 5.22 | 93s
+   step 299 | mean reward 0.469 | held-out log pi(reference answer)  -2.70 | grad norm 6.33 | 143s
+   mean sampled reward, first 30 steps 0.385 -> last 30 steps 0.515   [144s]
+   held-out greedy accuracy [after 300 REINFORCE steps]: 0.615  95% CI [0.55, 0.68]  (n=200)
+   same run, ONE baseline for the whole batch instead of one per prompt   [140s]
+   held-out greedy accuracy [after 300 steps, batch-mean baseline]: 0.570  95% CI [0.50, 0.64]  (n=200)
+```
+
+Three hundred steps, 38,400 sampled answers and 144 s later, the student answers 61.5% of the held-out sums, and the intervals ([0.41, 0.55] before, [0.55, 0.68] after) no longer overlap. Nothing in the loop ever showed the model a correct answer: it saw its own answers and which were right, and got better at sums it never saw. That is what RL adds when labels have run out; more SFT on the same 500 labels makes this student *worse* (36.5% after 3,500 steps instead of 2,000, Chapters 15 and 19). Chapter 19's GRPO, this loop plus a standard-deviation normalisation of the advantage and DAPO's refinements, reaches 63.5% from the same start in the same number of steps: most of the gain is already here, in plain REINFORCE with a sensible baseline. The last two lines use one baseline for the whole batch instead of one per prompt: 57.0%, and the variance measurement below shows why.
+
+### The reward is the grader
+
+Section (b2) counts what each grader would pay for, on 1,024 samples (64 training prompts × 16):
+
+```
+   SFT student     : 1024 samples, 496 rewarded by tasks.verify, 5 of them rejected by tasks.strict_verify
+   after REINFORCE : 1024 samples, 565 rewarded by tasks.verify, 3 of them rejected by tasks.strict_verify
+      'What is 8 + 7?'           -> '8 + 8 = 1 5'            verify 1, strict 0
+      'What is 7 8 + 7 2?'       -> '7 8 + 8 2 = 1 5 0'      verify 1, strict 0
+```
+
+About 1% of the answers the lenient grader pays for misquote the question: `8 + 8 = 1 5` and `7 8 + 8 2 = 1 5 0` each copy an operand wrong and still state the right total. Each is a reward for not answering the question asked. Does REINFORCE learn to collect them? The full run tries 150 steps with `tasks.verify` as the reward:
+
+```
+      steps   0- 49: 2541 rewarded samples, 4 misquote the question (0.2%)
+      steps  50- 99: 2867 rewarded samples, 3 misquote the question (0.1%)
+      steps 100-149: 3019 rewarded samples, 10 misquote the question (0.3%)
+   held-out greedy accuracy [after 150 steps rewarded by tasks.verify]: 0.515  95% CI [0.45, 0.59]  (n=200)
+```
+
+In this run it did not: misquotes stay at one to three in a thousand, presumably because SFT taught the student to copy the question reliably and misquoting is rarely an easier route to the right total here. That is a fact about this task and model, not about lenient graders: an exploit that is easy to reach gets found (exercise 7 plants one), and one that is hard to reach waits until the policy is strong enough, the worst time to discover it. The course uses `strict_verify` for every RL run.
+
+### Three baselines, measured
+
+```
+   none        : ||mean grad|| 7.926 | mean ||g_i - mean||^2 (variance) 0.991
+   batch-mean  : ||mean grad|| 7.345 | mean ||g_i - mean||^2 (variance) 11.617
+   prompt-mean : ||mean grad|| 6.889 | mean ||g_i - mean||^2 (variance) 0.553
+```
+
+Five independent batches from the student, raw gradients. The per-prompt baseline cuts the spread to 0.56× of no baseline, as theory says. The single batch-wide baseline *multiplies* it by 11.7. The explanation we believe (exercise 3 checks it): with one b for the whole batch, roughly 0.3 here, every wrong answer gets a negative advantage, including those of prompts the model never gets right. Such answers tend to be improbable, the gradient of their log-probability is large, and which of them a batch contains changes from batch to batch. A per-prompt baseline gives every answer of an all-wrong (or all-right) prompt an advantage of exactly 0. A baseline lowers variance only if it estimates the expected reward *of that prompt*; a bad one is worse than none, and the held-out accuracies agree (61.5% per-prompt, 57.0% batch-wide).
+
+### KL estimators and the clip
 
 ```
    close (small KL): true KL(p || q) = 0.0842 over V=10 symbols, 20,000 samples from p
@@ -243,10 +288,10 @@ On TinyLM the five-batch variance estimate did *not* fall with the batch-mean ba
       k1: mean 0.6692 | std 1.047 | fraction of negative samples 0.23 | bias -0.0123
       k2: mean 0.7720 | std 0.566 | fraction of negative samples 0.00 | bias +0.0904
       k3: mean 0.6869 | std 1.090 | fraction of negative samples 0.00 | bias +0.0054
-   TinyLM, REINFORCE'd policy vs SFT reference, per answer token: k1=0.0873, k2=0.1234, k3=0.0889
+   TinyLM, REINFORCE'd policy vs SFT reference, per answer token: k1=0.0647, k2=0.1824, k3=0.0547
 ```
 
-For nearby distributions every claim of Step 6 holds: k₁ is unbiased but a third of its samples are negative and its standard deviation is three times k₃'s; k₂ is smooth but biased; k₃ is unbiased, never negative, and low-variance. The far case is the caveat textbooks skip: at KL 0.68 the exp(log r) inside k₃ blows up on rare tokens and its variance exceeds k₁'s. The low-variance claim is a small-KL statement, which is the regime a KL penalty keeps a policy in. On TinyLM after twelve REINFORCE steps the policy is 0.09 nats per token from the SFT model, and k₁ and k₃ agree.
+For nearby distributions every claim of Step 6 holds: k₁ is unbiased but a third of its samples are negative and its standard deviation is three times k₃'s; k₂ is smooth but biased; k₃ is unbiased, never negative, and low-variance. The far case is the caveat textbooks skip: at KL 0.68 the exp(log r) inside k₃ blows up on rare tokens and its variance exceeds k₁'s; the low-variance claim is a small-KL statement, the regime a KL penalty keeps a policy in. On TinyLM, after 200 REINFORCE steps the policy is 0.05–0.06 nats per answer token from the student by k₁ and k₃ (k₂, biased, says 0.18); after the full run's 300 steps, k₁ = 0.136 and k₃ = 0.110. With no KL term in the loss, the distance keeps growing.
 
 ```
    sigma of log-ratio | clip frac 0.2/0.2 | clip frac 0.2/0.28 | approx KL (k3)
@@ -256,36 +301,17 @@ For nearby distributions every claim of Step 6 holds: k₁ is unbiased but a thi
    row with ratio 1.65 and A>0: clip_frac 0.50, grad on that row = [0.0, 0.0, 0.0, 0.0], grad on the ratio-1 row = [-0.125, -0.125, -0.125, -0.125]
 ```
 
-With synthetic per-token log-ratios drawn from N(0, σ²), the clip fraction is the fraction of tokens outside the window: negligible at σ = 0.05, 14 % at σ = 0.2, 31 % at σ = 0.4, and always lower with clip-higher because the upper window is wider. The last line is the figure's claim made literal: the row whose ratio is 1.65 with a positive advantage receives a gradient of exactly zero on every token.
-
-### Full mode (small)
-
-```
-   no baseline : final P(best arm) 0.90 | median steps to P(best)>=0.9:  209 | runs stuck on a wrong arm at step 600: 3/40
-   baseline    : final P(best arm) 0.97 | median steps to P(best)>=0.9:  219 | runs stuck on a wrong arm at step 600: 0/40
-   6 prompts x 8 samples per step, 30 steps, lr 0.0001; log pi(correct) before: -0.13
-   step   0 | mean reward 0.812 | log pi(reference answer)  -0.20 | grad norm 6.65 | 48s
-   step  15 | mean reward 0.958 | log pi(reference answer)  -0.07 | grad norm 1.02 | 686s
-   step  29 | mean reward 0.917 | log pi(reference answer)  -0.06 | grad norm 3.60 | 1180s
-   mean reward, first 3 steps 0.826 -> last 3 steps 0.958; log pi(reference answer) -0.13 -> -0.06
-   rewarded samples in the last batch (what REINFORCE actually pushed up): ['2 + 8 = 10', '2 + 8 = 10', '2 + 8 = 10', '2 + 8 = 10', '2 + 8 = 10']
-   no baseline : ||mean grad|| 0.944 | mean ||g_i - mean||^2 (variance) 0.109
-   baseline    : ||mean grad|| 0.477 | mean ||g_i - mean||^2 (variance) 0.773
-   TinyLM, REINFORCE'd policy vs SFT reference, per answer token: k1=-0.0008, k2=0.0118, k3=0.0302
-```
-
-With 40 bandit trials the tail story holds (3 of 40 no-baseline runs stuck, none with the baseline). On the small model the warm start already answers its six training prompts with reward 0.83 and log π(reference) = −0.13, so REINFORCE has little to do and does it: reward 0.83 → 0.96, the reference answers now at −0.06 nats, and the rewarded samples are the reference strings themselves, not the misquoted operands of the quick run. The gradient-variance rows are the surprise, and worth understanding: with rewards almost all equal to 1, the *no-baseline* gradient is nearly the same in every batch ("push everything up") and so has low variance across batches, 0.109, while the baseline of ≈ 0.96 leaves only the rare wrong answer with a large weight (−0.96), so the with-baseline gradient depends on which batch happened to contain a mistake, variance 0.773. A baseline reduces variance *of the estimate of the true gradient*; when the reward is nearly constant, the true gradient is nearly zero, the no-baseline estimator is confidently pointing in a direction that mostly does not matter, and the batch-mean baseline correctly makes the update small and noisy. The bandit's exact numbers, computed at a policy with reward variance, are the general case. After 30 steps the policy is 0.03 nats per token from the SFT model by k₃ and k₁ reads slightly negative, the kind of sample noise Step 6 warned about. Wall-clock: 1,524 s, of which the 30 REINFORCE steps were 1,180 s, because the three full labs ran concurrently at two threads each on a four-core machine; on its own this lab is a few minutes.
-
+With synthetic per-token log-ratios drawn from N(0, σ²), the clip fraction is the fraction of tokens outside the window: negligible at σ = 0.05, 14 % at σ = 0.2, 31 % at σ = 0.4, and always lower with clip-higher because the upper window is wider. The last line is the figure's claim made literal: the row whose ratio is 1.65 with a positive advantage receives a gradient of exactly zero on every token. The lab saves `figures/generated/lab18_reinforce.png` (bandit curves, the REINFORCE run, clip fractions) and `lab18_kl_estimators.png`.
 
 ## Try it yourself ✍️
 
 1. **Hard bandit.** Change `P_ARMS` in the lab to `[0.85, 0.90]` (two arms) and α to 0.5. Run 40 trials with and without the baseline and count how many end with P(best) < 0.5. The expected gradient is the same in both; the tails are not.
-2. **Baseline choice.** Replace the running mean with a constant baseline of 0.5, then 1.0, then 2.0 (above every possible reward). Which one converges fastest, and why does a baseline above all rewards still converge?
-3. **REINFORCE without a baseline on TinyLM.** Rerun section (b) with `use_baseline=False`. Compare the reward curve and the gradient norms over the same steps and seeds.
-4. **KL vs temperature.** Sample from the SFT model at temperatures 0.7, 1.0 and 1.3 and compute k₁, k₂, k₃ against the *same* model. Which estimator is fooled by the temperature, and what does that tell you about estimating KL from samples that were not drawn from π_θ?
+2. **Baseline choice.** In the bandit, replace the running mean with a constant baseline of 0.5, then 1.0, then 2.0 (above every possible reward). Which one converges fastest, and why does a baseline above all rewards still converge?
+3. **Why the batch baseline hurts.** Take one batch of rollouts from the student and, for each answer, print its log-probability, its advantage under the batch-mean baseline and under the per-prompt baseline. Are the answers with large negative batch-mean advantages also the improbable ones from all-wrong prompts? Then run `reinforce_run(model, 200, "none")` and compare its held-out accuracy with the two baselines.
+4. **KL vs temperature.** Sample from the student at temperatures 0.7, 1.0 and 1.3 and compute k₁, k₂, k₃ against the *same* model. Which estimator is fooled by the temperature, and what does that tell you about estimating KL from samples that were not drawn from π_θ?
 5. **Clip fraction over epochs.** Take one batch of rollouts and apply `ppo_clip_loss` for 1, 2, 4 and 8 optimizer steps on the *same* samples (PPO epochs), logging `clip_frac` and `approx_kl` each time. At what epoch does the clip zero more than half the tokens?
-6. **Advantage sign check.** Construct a batch where all rewards are equal. Show that REINFORCE with the batch-mean baseline produces an exactly zero gradient, and explain why Chapter 19's dynamic sampling skips such batches.
-7. **Strict grader.** Rerun section (b) with `tasks.strict_verify` in place of `tasks.verify` inside `rollouts`. Does the mean reward still rise in twelve steps? Print the rewarded samples of the last batch: the exploit should be gone, and the reward lower, because the policy can no longer be paid for `= 10` alone.
+6. **Advantage sign check.** Construct a group where all rewards are equal. Show that REINFORCE with the per-prompt baseline produces an exactly zero gradient, and explain why Chapter 19's dynamic sampling skips such groups.
+7. **Plant the exploit.** Write a reward that pays 1.0 whenever the number after the last `=` is correct *and* the restated second operand has one digit (so `8 + 8 = 1 5` is paid and `1 3 + 9 2 = 1 0 5` is not). Run 150 REINFORCE steps with it and count, as section (b2) does, how often the policy now cuts the second operand to one digit. A reward with a hole that is easy to reach gets found.
 8. **Interactive** 🎛️: open `interactive/18_policy_gradient.html`. Press "Sample one action" a few times and check the update line against the formula θ_j ← θ_j + α(r − b)(1[j = a] − π_j). Then run 100 steps with and without the baseline and read the exact variance panel. Do the Challenge: converge to the best arm twice, once per baseline setting, then "Run comparison" to see whether your two runs were typical.
 
 ## Check yourself ✅
@@ -295,9 +321,9 @@ With 40 bandit trials the tail story holds (3 of 40 no-baseline runs stuck, none
 ∇_θ π_θ(y) = π_θ(y) ∇_θ log π_θ(y). It turns the gradient of an expected reward, a sum over all V^T possible answers, into an expectation over the policy's own samples, so it can be estimated by sampling a few answers and backpropagating their log-probabilities weighted by reward.
 </details>
 
-<details><summary>2. Why does subtracting a baseline not change the expected gradient, and what does it change?</summary>
+<details><summary>2. Why does subtracting a baseline not change the expected gradient, and why did the lab's batch-wide baseline make the variance worse?</summary>
 
-E_y~π[∇ log π(y)] = ∇ Σ_y π(y) = ∇1 = 0, so b·∇log π has zero mean for any constant b. It changes the variance of the estimate: with b ≈ E[R], every sample contributes "better or worse than expected", instead of rewards of 0 contributing nothing and rewards of 1 contributing a lurch.
+E_y~π[∇ log π(y)] = ∇ Σ_y π(y) = ∇1 = 0, so b·∇log π has zero mean for any constant b. What a baseline changes is the variance, and it lowers it only when b is close to the expected reward of the prompt the answer belongs to. One baseline for a batch of easy and hard prompts gives every wrong answer of a hopeless prompt a negative advantage; those answers are improbable, their log-probability gradients are large and differ from batch to batch, and the lab measured 11.7× the no-baseline variance. The per-prompt mean gave 0.56×.
 </details>
 
 <details><summary>3. In <code>ppo_clip_loss</code>, when is a token's gradient exactly zero, and why does the objective use <code>min</code> rather than always clipping?</summary>
@@ -305,9 +331,9 @@ E_y~π[∇ log π(y)] = ∇ Σ_y π(y) = ∇1 = 0, so b·∇log π has zero mean
 When A > 0 and ρ > 1 + ε_high, or A < 0 and ρ < 1 − ε_low: the clipped branch is the smaller one, and it has no dependence on θ. The min makes the objective pessimistic: it only removes the incentive to move further in the direction the advantage already wants, never the incentive to correct a token that moved the wrong way.
 </details>
 
-<details><summary>4. Which KL estimator is both unbiased and never negative, and what is π_old versus π_ref?</summary>
+<details><summary>4. The lab rewarded REINFORCE with <code>tasks.strict_verify</code>. What would <code>tasks.verify</code> have paid for that it does not, and why does that matter for RL in particular?</summary>
 
-k₃ = (r − 1) − log r with r = π_ref/π_θ. π_old is the policy that produced the current samples (a few steps old at most) and only enters the clip ratio; π_ref is the frozen SFT model that the KL penalty measures against and never changes during the run.
+`verify` grades only the number after the last `=`, so it pays for answers that misquote the question but state the right total, such as `8 + 8 = 1 5` for "What is 8 + 7?" (about 1% of its rewarded samples in the lab). An evaluation that over-counts by 1% is a small error; a reward that pays for the wrong behaviour is a direction the optimiser will follow if it can reach it, and REINFORCE raises the probability of whatever it is paid for, not of the reference answer.
 </details>
 
 <details><summary>5. Why is RL for language models called a bandit problem, and what problem does that framing leave unsolved?</summary>
@@ -319,10 +345,10 @@ Each prompt is a context, each complete answer is an arm, the environment does n
 
 - RL for LLMs: state = prompt + tokens so far, action = next token, reward = one number per answer; the environment only appends tokens.
 - The policy gradient ∇J = E[R ∇log π(y)] follows from the score-function trick; REINFORCE estimates it from samples, and `reinforce_loss` is its negative.
-- A baseline leaves the expected gradient unchanged and cuts its variance; the advantage R − b is what actually drives updates.
-- PPO clips the per-token probability ratio to [1−ε_low, 1+ε_high] so one batch cannot move the policy too far; clipped tokens get zero gradient, and the clip only acts when samples are re-used or the sampler lags.
-- The KL-to-reference penalty keeps the policy near the SFT model; k₃ is the estimator to use (unbiased, non-negative); modern verifiable-reward runs often set β = 0.
-- LLM RL is bandit-like: per-prompt baselines suffice, critics are optional, and within-answer credit assignment remains open.
+- With only a checker and unlabelled prompts, REINFORCE lifts the 500-label student from 48% to 61.5% on held-out sums in 300 steps (GRPO, Chapter 19: 63.5%): RL learns from the model's own attempts where labels have run out.
+- A baseline leaves the expected gradient unchanged; it lowers variance only if it estimates the expected reward *of that prompt* (per-prompt 0.56×, batch-wide 11.7× the no-baseline variance; 61.5% vs 57.0% held-out).
+- PPO clips the per-token probability ratio to [1−ε_low, 1+ε_high]; clipped tokens get zero gradient, and the clip only acts when samples are re-used. The KL-to-reference penalty uses k₃ (unbiased, non-negative, low variance at small KL); modern verifiable-reward runs often set β = 0.
+- The reward is the grader: a lenient checker pays for wrong answers, and the optimiser is paid to find them. LLM RL is bandit-like, and within-answer credit assignment remains open.
 
 ## Going deeper
 
@@ -331,7 +357,7 @@ Each prompt is a context, each complete answer is an arm, the environment does n
 - Schulman, J. et al. "Proximal Policy Optimization Algorithms" (2017). The clipped objective. https://arxiv.org/abs/1707.06347
 - Schulman, J. "Approximating KL Divergence" (blog, 2020). The k₁/k₂/k₃ estimators. http://joschu.net/blog/kl-approx.html
 - Ouyang, L. et al. "Training language models to follow instructions with human feedback" (2022). The RLHF recipe of Step 8. https://arxiv.org/abs/2203.02155
-- Ahmadian, A. et al. "Back to Basics: Revisiting REINFORCE-Style Optimization for Learning from Human Feedback in LLMs" (2024). Argues that the bandit structure makes REINFORCE with a good baseline competitive with PPO.
+- Ahmadian, A. et al. "Back to Basics: Revisiting REINFORCE-Style Optimization for Learning from Human Feedback in LLMs" (2024). Argues that the bandit structure makes REINFORCE with a good baseline competitive with PPO; the lab's per-prompt baseline is a close cousin of their leave-one-out baseline (RLOO), which leaves each answer out of its own baseline.
 - 🆕 Shao, Z. et al. "DeepSeekMath" (2024) and the 2025–2026 GRPO variants surveyed in Chapter 19; a readable 2026 overview: https://www.turingpost.com/p/reasoning-rl-in-2026
 
 ---

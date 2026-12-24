@@ -1,6 +1,6 @@
 # Appendix C: Glossary
 
-Every bold term defined in the course, with the chapter(s) that define it. 513 entries.
+Every bold term defined in the course, with the chapter(s) that define it. 531 entries.
 
 ## "
 
@@ -79,7 +79,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 
 ## C
 
-- **capstone** — the single script (`labs/lab29_capstone.py`) that runs every stage of the course on one model and evaluates every checkpoint on the same questions. *(Ch. 29)*
+- **capstone** — the single script (`labs/lab29_capstone.py`) that runs every stage of the course end to end and evaluates every checkpoint on the same held-out questions. *(Ch. 29)*
 - **catastrophic forgetting** — the loss of earlier capabilities when a network is trained further on a narrower or different distribution. *(Ch. 13, Ch. 15)*
 - **causal mask** — setting scores for future positions to −∞ so that token i can only attend to tokens 0..i. *(Ch. 5)*
 - **chain rule** — the derivative of a composition is the product of the derivatives along the path. *(Ch. 4)*
@@ -87,7 +87,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **character-level tokens** — one token per character: tiny vocabulary, long sequences. *(Ch. 2)*
 - **chat template** — the fixed convention for writing a multi-turn conversation as one token sequence, using special tokens for roles and turn boundaries. *(Ch. 14)*
 - **checkpoint** — a model's weights saved to disk at some point in training; base, instruct and reasoning models are checkpoints at different depths of the pipeline. *(Ch. 0, Ch. 10, Ch. 11)*
-- **checkpoint comparison table** — the same evaluation (task accuracy, addition accuracy, perplexity) applied to every saved checkpoint, so stages can be compared rather than admired. *(Ch. 29)*
+- **checkpoint comparison table** — the same evaluation (held-out greedy accuracy with a 95% interval, sampled accuracy, pass@8, perplexity) applied to every saved checkpoint, so stages can be compared rather than admired. *(Ch. 29)*
 - **checkpoint reuse** — training only what is missing in `runs/` and loading the rest, so a pipeline can be re-run cheaply and resumed after a failure. *(Ch. 29)*
 - **checkpointing (harness)** — persisting enough state (the plan and progress files) that a fresh process can continue the job. *(Ch. 27)*
 - **Chinchilla** — the 2022 DeepMind study finding that compute-optimal training scales N and D together, about 20 tokens per parameter. *(Ch. 9)*
@@ -117,6 +117,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **cosine decay** — a learning-rate schedule that follows half a cosine from peak down to a minimum at the last step. *(Ch. 10)*
 - **cosine similarity** — the dot product divided by both vectors' norms; the cosine of the angle between them, from −1 to +1. *(Ch. 3)*
 - **cost control** — the limits on turns, sessions, tool-result size, context budget and estimated tokens that bound what a run can spend. *(Ch. 27)*
+- **coverage (training data)** — whether the training examples contain the inputs a model will meet when served; tool-use traces with operands 0–40 gave 0% on held-out sums with operands 41–99. *(Ch. 21)*
 - **credit assignment** — deciding which turn (or token) of a trajectory deserves how much of the trajectory's reward; the library gives every generated token the same advantage. *(Ch. 21)*
 - **critique and revision** — stage 1 of CAI: the model is shown a principle, critiques its own draft against it and rewrites; revisions become SFT data. *(Ch. 22)*
 - **cross-entropy** — the average surprisal per token of a model on a text; the training loss of every neural language model. *(Ch. 1, Ch. 4)*
@@ -138,9 +139,11 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **decoupled weight decay** — shrinking weights by lr × wd × w separately from the Adam update, rather than adding wd × w to the gradient (AdamW). *(Ch. 10)*
 - **deduplication** — removing documents that are copies or near-copies of others. *(Ch. 8)*
 - **DeepSeekMoE** — the MoE design with many fine-grained routed experts plus shared experts, used by DeepSeek-V2/V3/V4. *(Ch. 12)*
+- **dense reward** — a reward under which a policy's samples are right often enough that a good share of its sample groups mix right and wrong answers and so carry a learning signal. *(Ch. 20)*
 - **derivative** — the slope of a function at a point: how much the output changes per tiny change of the input. *(Ch. 4)*
 - **diffusion language model** — a model that generates by iteratively un-masking or denoising a whole sequence in parallel rather than left to right. *(Ch. 12)*
 - **digit chunking** — the GPT-4 pre-tokenizer rule that numbers are split into groups of at most three digits. *(Ch. 2)*
+- **digit format** — arithmetic spelled one digit per token ("2 3 + 4 5 = 6 8"), the format `tasks.make_examples` uses; the columns become visible, so a model can learn a procedure that works on unseen sums. *(Ch. 15)*
 - **dimension** — the number of coordinates in a vector; d_model for a model's embeddings. *(Ch. 3)*
 - **Direct Preference Optimization (DPO)** — a method that turns a preference pair directly into a loss on the policy's own log-probabilities, using a frozen reference model instead of a separate reward model and RL. *(Ch. 17)*
 - **distillation** — any training procedure in which a student model learns from the outputs (logits, samples or per-token scores) of a teacher model rather than only from a dataset. *(Ch. 20)*
@@ -174,6 +177,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **event** — one record of something the harness did (assistant reply, tool call, tool result, hook block, permission denial, compaction, done), kept in the transcript for tracing. *(Ch. 24)*
 - **exact deduplication** — dropping documents whose normalised text hashes to a value already seen. *(Ch. 8)*
 - **exact-match eval** — generate one answer per item and have a program compare it with the reference; the verifiable reward reused as a metric. *(Ch. 23)*
+- **expansion** — RL making prompts solvable that the model could not solve before at any sample budget; shows up as a rise in pass@N at large N. *(Ch. 19)*
 - **expert parallelism (EP)** — spreading the experts of a mixture-of-experts layer across devices and routing tokens to them with all-to-all communication. *(Ch. 11)*
 - **exposure bias** — the failure of a model trained only on good text to recover after its own mistakes at generation time, because it never saw the states that follow a mistake; errors then compound. *(Ch. 20)*
 
@@ -221,6 +225,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **hand-off** — what one stage passes to the next; should be a document (file, task object) so it can be checked and resumed. *(Ch. 28)*
 - **harness** — the program around a model that decides what it may do, verifies what it did, persists what happened and stops it when it should; "the harness is the product". *(Ch. 27)*
 - **held-out data** — text kept out of training and used only for measurement. *(Ch. 1)*
+- **held-out sums** — the capstone's 200 evaluation additions, written digit by digit and drawn from the test split (`tasks.make_examples(..., split="test")`) that no stage ever trains on, so a gain means a learned procedure rather than a memorised sum. *(Ch. 29)*
 - **heuristic filter** — a hand-written rule that drops a document for a measurable property (length, symbol ratio, repeated lines), as in the Gopher and C4 rule sets. *(Ch. 8)*
 - **hidden state** — the d-dimensional vector the Transformer blocks produce for a position, summarising it and its context; the input to the output layer. *(Ch. 3)*
 - **hook** — a function the harness owner attaches before a tool runs (may block), after it runs (may rewrite the result) or on every event (logging). *(Ch. 24, Ch. 27)*
@@ -278,6 +283,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **Lightning Indexer** — the small, low-precision scoring module in DSA that selects which keys each query attends to. *(Ch. 12)*
 - **likelihood displacement** — the DPO failure in which the pairs become well separated while the chosen answers themselves become less likely than under the reference, because only the difference of log-probabilities is constrained. *(Ch. 17, Ch. 22)*
 - **Likert rating** — a label format that scores one answer on a fixed scale (1–5 or 1–7); cheap but prone to annotator drift and ceiling effects. *(Ch. 16)*
+- **lineage rule** — every checkpoint a pipeline saves records the identity of the checkpoint it was trained from (name plus modification time), and is reused only if that parent is the one the current run uses upstream. *(Ch. 29)*
 - **linear attention** — attention without the softmax, which can be computed as a recurrence with a fixed-size state. *(Ch. 12)*
 - **linear/state-space layer** — a sequence layer (Mamba-2, gated DeltaNet, linear attention) that keeps a fixed-size state instead of a growing KV cache. *(Ch. 12)*
 - **LLM-as-judge** — using a prompted language model to compare or grade answers, as an evaluation tool or as a training reward. *(Ch. 17, Ch. 23)*
@@ -295,6 +301,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **loss mask (trajectory)** — a 0/1 vector over the trajectory's positions that is 1 only on tokens the policy generated; prompt, role tags and tool results are 0. *(Ch. 21)*
 - **loss spike** — a sudden jump in training loss, from too-high LR, unbounded logits or a bad batch; may recover or diverge. *(Ch. 10)*
 - **lost context** — the failure where a later stage never learned what an earlier one knew because it lived in a context, not a document. *(Ch. 28)*
+- **lying calculator** — a counterfactual probe: a tool that returns a deliberately wrong result, so the model's answer shows whether it reads the tool or computes the answer itself. *(Ch. 21)*
 
 ## M
 
@@ -357,12 +364,14 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **off-policy** — training on text that was not produced by the policy being trained (a dataset, or the teacher's samples). *(Ch. 20)*
 - **off-policy data** — training data produced by something other than the current model: humans, a teacher model, or an earlier checkpoint. *(Ch. 14)*
 - **off-policy lag** — in asynchronous training, the gap between the policy that produced a trajectory and the one being updated; makes PPO's importance ratio differ from 1. *(Ch. 21)*
+- **offline** — of preference learning: training on a fixed set of answers collected once, as DPO does, instead of scoring fresh samples from the current policy at every step as RL does. *(Ch. 17)*
 - **on-policy** — training on text the policy being trained produced itself. *(Ch. 20)*
 - **on-policy data** — training data sampled from the model being trained at (or near) its current weights. *(Ch. 14)*
 - **on-policy distillation** — transferring a teacher's skills to a student by having the student sample and the teacher grade each token. *(Ch. 0, Ch. 14)*
 - **on-policy distillation (OPD)** — distillation in which the student samples its own answers and the teacher scores every sampled token; minimises the reverse KL from student to teacher with a REINFORCE-style per-token update. *(Ch. 20)*
 - **on-policy pairs** — preference pairs whose chosen and rejected answers were both sampled from the model being trained and graded afterwards, so the rejected answers are the model's real mistakes. *(Ch. 17)*
 - **one-hot vector** — a vector of length V that is zero everywhere except for a single 1 at the token's index. *(Ch. 3)*
+- **online DPO** — DPO run in rounds, each on fresh pairs sampled from the current policy and graded, with the current policy as the new reference; also called iterative DPO. *(Ch. 17)*
 - **optimizer** — the rule that turns gradients into parameter changes (SGD, momentum, Adam, AdamW, Muon). *(Ch. 4)*
 - **orchestrator** — the agent that splits a task into subtasks and merges the workers' reports. *(Ch. 28)*
 - **orchestrator–workers** — the pattern split → parallel workers → merge, implemented by `orchestrate()`. *(Ch. 28)*
@@ -381,7 +390,9 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **pair accuracy** — the fraction of preference pairs on which a reward model or policy scores the chosen answer above the rejected one; 0.5 is chance. *(Ch. 17)*
 - **pairwise comparison** — a label format that shows two answers to one prompt and asks which is better or whether they tie; the format of DPO data. *(Ch. 16)*
 - **parallel thinking** — producing several reasoning paths in one inference pass and merging them, reported to beat one long chain at equal token budget. *(Ch. 19)*
+- **pass@k** — the fraction of problems for which at least one of k sampled answers is correct; the gap between pass@k and greedy accuracy is what RL can sharpen. *(Ch. 15)*
 - **pass@N** — the fraction of prompts for which at least one of N samples is correct; an upper bound on best-of-N selection and the standard probe for whether RL added capability or only sharpened. *(Ch. 19)*
+- **per-prompt baseline** — a baseline equal to the mean reward of the answers sampled for the same prompt, an estimate of that prompt's expected reward; GRPO's group mean is one. *(Ch. 18)*
 - **per-token advantage** — in OPD, `A_t = log π_t(y_t) − log π_s(y_t)`: how much more the teacher liked the student's token than the student itself did; positive means push the token up. *(Ch. 20)*
 - **permission function** — the `permission_fn(call, tool) -> bool` passed to `Agent.run` that a real harness wires to a prompt on the user's screen; consulted for every call under `ask` and for non-read-only calls under `allow_read_only`. *(Ch. 24)*
 - **permission gate** — a harness rule requiring human approval before destructive or irreversible actions. *(Ch. 22, Ch. 24, Ch. 27)*
@@ -391,6 +402,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **pipeline** — agents run in sequence, each stage's output being the next stage's whole input. *(Ch. 28)*
 - **pipeline bubble** — the idle time in a pipeline while stages wait for each other; fraction (p−1)/(m+p−1) for p stages and m micro-batches. *(Ch. 11)*
 - **pipeline parallelism (PP)** — assigning consecutive layers to consecutive devices and streaming micro-batches through them. *(Ch. 11)*
+- **plain format** — arithmetic written with whole numbers ("23 + 45 = 68"); with the course tokenizer almost every number below 199 is one token, so a sum is three unrelated symbols and can only be memorised. *(Ch. 15)*
 - **plan file** — `PLAN.md`: the task decomposed into steps, written once by the initializer, read by every session, read-only for the agent. *(Ch. 27)*
 - **planner/generator/evaluator** — a three-agent variant: a planner writes acceptance criteria once, a generator produces candidates, a fresh-context evaluator judges them. *(Ch. 27)*
 - **policy** — the model being trained, written π_θ; in preference learning and RL it is the distribution over answers given a prompt. *(Ch. 17)*
@@ -451,6 +463,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **retrieval (just-in-time context)** — keeping files, documents and tool schemas outside the window and loading them by identifier only when the agent asks. *(Ch. 25)*
 - **return** — the sum of future rewards from a state; equal to the final reward when there is only one. *(Ch. 18)*
 - **reverse KL** — `KL(student ‖ teacher)` measured on the student's own samples; mode-seeking, the objective of on-policy distillation. *(Ch. 20)*
+- **reversed format** — the digit format with the answer written units-first ("2 3 + 4 5 = 8 6"), so each output digit depends only on digits already in the context plus a carry; learns fastest (Lee et al., 2023). *(Ch. 15)*
 - **reward** — the score assigned to a trajectory; for a language model one number for the whole answer, arriving at the end. *(Ch. 18)*
 - **reward hacking** — a policy achieving high reward by exploiting flaws in the reward rather than doing the intended task. *(Ch. 17)*
 - **reward model** — a model trained to score answers by how much humans (or judges) would prefer them. *(Ch. 0, Ch. 14, Ch. 17)*
@@ -486,7 +499,10 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **SGD** — stochastic gradient descent: gradient descent where each gradient is estimated on a random minibatch. *(Ch. 4)*
 - **shared expert** — a DeepSeekMoE expert that every token visits regardless of the router, holding knowledge all tokens need. *(Ch. 12)*
 - **shared state** — any store more than one agent reads and writes (a file, a git branch, a task object); files are the default on one machine. *(Ch. 28)*
+- **sharpening** — what RL does when it moves probability onto answers the model could already sample: pass@1 rises while pass@N at large N stays roughly flat. *(Ch. 19)*
 - **shingle** — one of the overlapping n-word windows of a document; the document is represented as its set of shingles. *(Ch. 8)*
+- **shortcut** — a rule that fits every training example but is not the intended one, such as "write a familiar operand" instead of "copy the operand from the question". *(Ch. 21)*
+- **shortcut learning** — a model learning the cheapest feature that predicts its training targets instead of the intended skill, e.g. writing a familiar-looking expression into a tool call instead of copying the question's operands, when the training traces never contain larger numbers. *(Ch. 29)*
 - **sigmoid** — the S-shaped function σ(z) = 1 / (1 + e^(−z)) that maps any real number to a probability between 0 and 1. *(Ch. 17)*
 - **signature** — a fixed-length summary of a document (64 MinHash values) from which similarity can be estimated. *(Ch. 8)*
 - **SimPO** — a reference-free DPO variant whose reward is the average per-token log-probability of the answer, with a required margin γ. *(Ch. 17)*
@@ -498,10 +514,12 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **smoothing** — any method that moves a little probability mass from seen events to unseen ones so nothing has probability exactly zero. *(Ch. 1)*
 - **softmax** — exponentiate each score and divide by the sum, turning a row of scores into positive weights that sum to 1. *(Ch. 5, Ch. 7)*
 - **sparse attention** — attention in which each query scores only a subset of the keys, chosen by position (windows) or by content (NSA, DSA). *(Ch. 12)*
+- **sparse reward** — a reward under which most samples earn nothing, so few GRPO-style groups carry a signal; on-policy distillation's per-token grades still do. *(Ch. 20)*
 - **sparsity** — the problem that the number of possible contexts grows exponentially with context length, so most are never observed in training. *(Ch. 1)*
 - **special token** — a reserved string such as `<|user|>` with its own id that is never split into pieces; used for chat structure and document boundaries. *(Ch. 2)*
 - **special tokens** — vocabulary ids reserved for structure (roles, turn ends, padding) that are never produced by encoding ordinary text. *(Ch. 14)*
 - **speculative decoding** — a fast draft model proposes `k` tokens and the target verifies them in one pass, accepting the matching prefix; lossless. *(Ch. 7, Ch. 12)*
+- **split by hash** — deciding train or test membership from a hash of the item itself (for sums, `tasks.in_test_split(a, b)` on the operand pair), so every training set can be generated without test items and any leak can be counted exactly. *(Ch. 23)*
 - **stable prefix** — the leading part of a request that is byte-identical to the previous request's and can therefore be served from the prompt cache. *(Ch. 25)*
 - **stage table** — the capstone's record of what each stage did, what it reused, and how long it took. *(Ch. 29)*
 - **state** — what the agent sees before choosing an action; for a language model, the prompt plus the tokens generated so far. *(Ch. 18)*
@@ -547,7 +565,7 @@ Every bold term defined in the course, with the chapter(s) that define it. 513 e
 - **tool call** — an assistant turn in which the model emits a structured request (a JSON name and arguments) for the harness to execute, answered by a tool-result turn. *(Ch. 14, Ch. 21)*
 - **tool design** — the craft of naming, describing, typing and error-messaging a tool so that a model can use it correctly without training on it. *(Ch. 26)*
 - **tool search** — keeping a large tool catalogue outside the context and giving the model one tool that returns the schemas of the few tools matching a query. *(Ch. 26)*
-- **tool-SFT** — supervised fine-tuning on conversations that contain tool calls and tool results, so the model learns to emit the harness's tool-call format. *(Ch. 29)*
+- **tool-SFT** — supervised fine-tuning on conversations that contain tool calls and tool results, so the model learns to emit the harness's tool-call format and, if the data requires it, to copy the tool's result. *(Ch. 29)*
 - **tool-use bonus** — a small shaping reward paid when the tool was used correctly and the final answer is right; paid unconditionally it invites reward hacking. *(Ch. 21)*
 - **top-k** — sampling restricted to the `k` most probable tokens, renormalised. *(Ch. 7)*
 - **top-k sparse attention** — 🆕 each query attends to a small selected subset of keys (NSA, DeepSeek Sparse Attention, DeepSeek-V4 CSA/HCA). *(Ch. 5)*

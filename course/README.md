@@ -31,7 +31,7 @@ Python 3.10+ and any CPU. A GPU is never required; where one helps, the chapter 
 | `interactive/` | 21 browser playgrounds (most chapters have one). Open `interactive/index.html` |
 | `llm/` | The library you build: tokenizer, model, training, RL, agents (≈ 5.8 k lines) |
 | `figures/` | Diagrams used by the chapters; `figures/generated/` is written by the labs |
-| `tests/` | `python3 -m pytest tests -q`: 88 tests of the library's main code paths; the labs exercise the rest (not every function has its own test) |
+| `tests/` | `python3 -m pytest tests -q`: 90 tests of the library's main code paths; the labs exercise the rest (not every function has its own test) |
 | `runs/` | Checkpoints and tokenizers the labs produce (git-ignored) |
 
 ## The learning loop for each chapter
@@ -57,16 +57,19 @@ Python 3.10+ and any CPU. A GPU is never required; where one helps, the chapter 
 ## Verifying everything
 
 ```bash
-python3 -m pytest tests -q          # library tests (88 tests, ~2 min on CPU)
+python3 -m pytest tests -q          # library tests (90 tests, under a minute on CPU)
 python3 labs/run_all_labs.py        # every lab in --quick mode
 ```
 
 **First run vs later runs.** Several labs share checkpoints in `runs/` (the base models, SFT models
 and warm-starts) and train them the first time they are missing. On a fresh checkout that makes the
-first pass much slower: the chapters quote about 25 minutes for Lab 20's teacher model and 10 minutes
-for Lab 21's warm-start alone, so budget an hour or more for the first full sweep. Once `runs/` is
-populated, all 30 quick labs took about 8 minutes on a 4-core CPU. Run one lab at a time
-(Appendix F.3 explains why parallel runs are dramatically slower).
+first pass much slower: the small base model alone takes about 5 minutes, the three shared
+arithmetic SFT models (`pipeline.get_add_sft`) a few minutes each, and Lab 21's four tool-SFT
+policies about 3 minutes apiece, so budget well over an hour for the first full sweep. Once `runs/`
+is populated, all 30 quick labs took 22 minutes on a 4-core CPU: most labs take seconds, Labs 15
+and 17–23 train real models (about 1 to 5½ minutes each), and Lab 29 takes about 4 minutes the
+first time and under a minute once its checkpoints are cached.
+Run one lab at a time (Appendix F.3 explains why parallel runs are dramatically slower).
 
 ## Currency
 

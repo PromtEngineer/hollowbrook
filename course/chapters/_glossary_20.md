@@ -15,3 +15,5 @@
 - **mode-seeking** — a divergence minimised by putting probability mass only where the target's mass is high, ignoring the rest (reverse KL) (Ch. 20)
 - **mode-covering** — a divergence minimised by spreading probability mass over every region where the target has mass (forward KL) (Ch. 20)
 - **two-stage (distillation recipe)** — off-policy SFT on teacher samples first, to bring the student into the teacher's style, then on-policy distillation (Ch. 20)
+- **dense reward** — a reward under which a policy's samples are right often enough that a good share of its sample groups mix right and wrong answers and so carry a learning signal (Ch. 20)
+- **sparse reward** — a reward under which most samples earn nothing, so few GRPO-style groups carry a signal; on-policy distillation's per-token grades still do (Ch. 20)

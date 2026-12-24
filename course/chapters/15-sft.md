@@ -1,25 +1,33 @@
 # Chapter 15: Supervised fine-tuning (SFT)
 
-**Part III · ~3 hours · Prerequisites: Chapters 10, 13, 14**
+**Part III · ~3 hours · Prerequisites: Chapters 2, 10, 13, 14**
 
-> 🎯 Goal: Turn a base model into an instruction follower and explain loss masking.
+> 🎯 Goal: Turn a base model into an instruction follower, explain loss masking, and see when SFT teaches a skill rather than a lookup table.
 > 🧪 Lab: `labs/lab15_sft.py` · 🎛️ Interactive: none for this chapter; use the SFT stage of `interactive/14_posttraining_map.html`
 
 ## Why this matters
 
-At the end of Chapter 14 the small base model answered `Write in capitals: kite` with `you.`. This chapter makes it answer `KITE`, and then `<|end|>`, and then nothing. The method is the least glamorous in the whole pipeline: **supervised fine-tuning (SFT)** is the pretraining loop of Chapter 10 run again on a few thousand conversations, with one change to the loss (the prompt is masked out) and a smaller learning rate. Every 2026 model goes through it, usually more than once: as the first post-training stage, as the "cold start" that makes RL trainable, as the way a big model's outputs are copied into a small one, and as the final polish after RL. It is also the stage that is most often done badly, because it looks like it cannot go wrong. It can: SFT on facts the model does not know teaches it to make facts up, three epochs on a narrow set erases what pretraining built, and a model that imitates a stronger model's *style* without its *capability* is the classic failure of 2023. The lab measures all three, and it leaves behind `runs/sft_small.pt`, the checkpoint that Chapters 16 to 20 start from.
+At the end of Chapter 14 the small base model answered `Write in capitals: kite` with `boat.` This chapter makes it answer `KITE`, then `<|end|>`, then nothing. The method is the least glamorous in the pipeline: **supervised fine-tuning (SFT)** is the pretraining loop of Chapter 10 run again on a few thousand conversations, with the prompt masked out of the loss. Every 2026 model goes through it, usually more than once. It is also the stage most often done badly, because it looks like it cannot go wrong, and the lab measures three ways it does. First, SFT can teach the *format* without the *skill*: the same 9,000 labelled sums, written `23 + 45 = 68`, leave TinyLM-nano at 7% on 200 sums it has never seen; written one digit per token, `2 3 + 4 5 = 6 8`, the same model, steps and labels reach 25%, and with the answer digits reversed 81%. What the model *sees* (its tokens) decides whether imitation can turn into a procedure. Second, SFT on a narrow task erases what pretraining built: Storyland perplexity goes from 2.89 to 2,627, unless a slice of pretraining text is replayed into every step, which keeps it at 2.76. Third, an accuracy number means little until you know whether the test items were in the training set. The recipe the lab ends with, digit-spelled data, held-out evaluation and replay, is the one that builds the shared addition checkpoints Chapters 17 to 20 start from.
 
 ## The idea in pictures 📐
 
-The base model already knows how to complete Storyland text and Storyland arithmetic. What it lacks is a mapping from "a conversation in the chat template, ending in `<|assistant|>`" to "an answer, then `<|end|>`". SFT supplies that mapping by example: show the model whole conversations, and train it, with the same next-token loss as pretraining, to predict the assistant's tokens given everything before them.
+The base model already continues Storyland text. What it lacks is a mapping from "a conversation in the chat template, ending in `<|assistant|>`" to "an answer, then `<|end|>`". SFT supplies that mapping by example: show the model whole conversations and train it, with the same next-token loss as pretraining, to predict the assistant's tokens given everything before them.
 
 ![The SFT loss: next-token prediction shifted by one, then masked to assistant tokens](../figures/15_loss_mask.svg)
 
-The figure follows one shortened example through `collate` and the loss. The top row is the token sequence with its mask from Chapter 14: only `K I T E <|end|>` are marked 1. `collate` produces three aligned rows: the input `x = ids[:-1]`, the target `y = ids[1:]`, and the mask `m = mask[1:]`, so that at every position `t` the model reads `x[t]` and is asked for `y[t]`, the *next* token. Under those rows is the per-token loss `ℓₜ`, the surprise the model expresses at the correct next token, and the mask multiplies each one by 0 or 1. Only five terms survive: the prediction made while reading `<|assistant|>` (target `K`), the three made while reading `K`, `I`, `T`, and the one made while reading `E` (target `<|end|>`). That last term is how the model learns to *stop*; a model trained without it produces a correct answer and then keeps going. The prompt tokens still matter, because every one of the five predictions attends back over them; they are context, not targets.
+The figure follows one shortened example through `collate` and the loss. The top row is the token sequence with its mask from Chapter 14: only `K I T E <|end|>` are marked 1. `collate` produces three aligned rows: the input `x = ids[:-1]`, the target `y = ids[1:]`, and the mask `m = mask[1:]`, so that at every position `t` the model reads `x[t]` and is asked for `y[t]`, the *next* token. Under those rows is the per-token loss `ℓₜ`, the surprise the model expresses at the correct next token, and the mask multiplies each one by 0 or 1. Only five terms survive: the prediction made while reading `<|assistant|>` (target `K`), the three made while reading `K`, `I`, `T`, and the one made while reading `E` (target `<|end|>`). That last term is how the model learns to *stop*; a model trained without it produces a correct answer and keeps going. The prompt tokens still matter, because every one of the five predictions attends back over them; they are context, not targets.
 
-Why mask at all, when pretraining trains on every token? Because the data is not a sample of what the model should produce. In the lab's instruction set, 92% of tokens are the system prompt and the user's question. Training on them would spend 92% of every gradient step teaching the model to write `You are TinyLM, a helpful assistant`, and would make it very good at generating *questions*. Some 2024 recipes did train on prompts with a small weight, and a 2026 reader will occasionally see "prompt loss weight" in a config; the default everywhere is zero.
+Why mask at all, when pretraining trains on every token? Because the data is not a sample of what the model should produce. In the lab's addition examples about four tokens in five are the system prompt and the question. Training on them would spend most of every gradient step teaching the model to write system prompts and *questions*. Some 2024 recipes gave prompts a small weight ("prompt loss weight"); the default everywhere is zero.
 
-Where do the conversations come from? Four sources, in rising order of how much they depend on a model that already exists:
+### What the model sees decides what it can learn
+
+![One sum, three spellings, and what each output digit depends on](../figures/15_digit_formats.svg)
+
+The figure shows the sum 23 + 45 written three ways and cut into tokens by the course tokenizer of Chapter 2. In the top row, **plain**, almost every number below 199 is a single token (190 of them are), so `23 + 45 = 68` is seven opaque symbols and `68` has no visible relation to `23` or `45`. To answer it the model must have memorised this exact fact; there are 10,000 such facts for two-digit operands, and one it has not seen gives it nothing to go on. In the middle row, **digits** (the format `tasks.make_examples` uses everywhere in this course), every digit is its own token, separated by a space token. Now the columns are visible: the tens digit of the answer is `2 + 4` plus a carry from `3 + 5`, the same rule for every sum, so a model that learns the rule can answer sums it never saw. The purple arcs show the catch: the first answer digit, `6`, depends on the *carry* from the units column, which has not been written yet, so the model must compute the units column internally before it may emit the tens digit. The bottom row, **reversed**, writes the answer units-first (`8 6` for 68). Each output digit then depends only on digits already in the context plus the carry from the digit just written, which is the order you add on paper. Lee et al. (2023) showed that small Transformers learn reversed addition from far fewer examples, and the lab's run shows the same ordering (with a caveat in the worked example). The course keeps normal order everywhere else, because a readable answer matters in every later chapter.
+
+The general lesson applies at every scale: the tokenizer (Chapter 2) fixes which regularities are visible to the model, and SFT can only imitate regularities it can see. Several frontier tokenizers split numbers into single digits for exactly this reason, and Singh and Strouse (2024) measured arithmetic accuracy in frontier models changing with how numbers were split.
+
+### Where the conversations come from
 
 ```mermaid
 flowchart LR
@@ -30,35 +38,36 @@ flowchart LR
     F["filter + dedup<br/>(Ch. 16)"] --> T["render through the<br/>chat template"]
     T --> M["mask prompt tokens"]
     M --> P["pack / pad<br/>into batches"]
-    P --> L["masked next-token loss<br/>small LR, 1–3 epochs"]
-    L --> C["instruct checkpoint<br/>runs/sft_small.pt"]
+    P --> L["masked next-token loss<br/>+ replay, small LR, 1–3 epochs"]
+    L --> C["instruct checkpoint<br/>evaluated on HELD-OUT items"]
 ```
 
-**Human-written** data is what InstructGPT (2022) used: contractors wrote about 13k prompt-and-answer pairs. LIMA (2023) showed that 1,000 carefully written examples are enough to teach the *format* to a strong base model, which is the origin of the phrase "SFT teaches style, pretraining teaches knowledge". **Synthetic** data starts from a handful of seed tasks and asks a model to invent new prompts and answer them: Self-Instruct (2022) generated 52k such examples from GPT-3, and Evol-Instruct (WizardLM, 2023) rewrote prompts to be progressively harder. **Distilled** data is the answers of a stronger model to your prompts; DeepSeek's R1-distill models (2025) are SFT of Qwen and Llama bases on 800k R1 outputs, nothing else. **Rejection-sampled** data is the model's own answers, filtered by a verifier or a judge, and is the bridge to on-policy methods: R1's third stage rejection-sampled 600k reasoning traces from its own RL checkpoint and fine-tuned on them. TinyLM's lab uses the first kind in spirit: `tasks.make_examples` writes the demonstrations from a template, so every one is correct by construction.
+Four sources, in rising order of how much they depend on a model that already exists. **Human-written** data is what InstructGPT (2022) used: contractors wrote about 13k prompt-and-answer pairs; LIMA (2023) showed 1,000 careful examples teach the *format* to a strong base model. **Synthetic** data asks a model to invent prompts from a few seed tasks and answer them: Self-Instruct (2022) generated 52k from GPT-3; Evol-Instruct (WizardLM, 2023) made them progressively harder. **Distilled** data is a stronger model's answers to your prompts; DeepSeek's R1-distill models (2025) are SFT of Qwen and Llama bases on 800k R1 outputs, nothing else. **Rejection-sampled** data is the model's own answers, filtered by a verifier or judge, and is the bridge to on-policy methods: R1's third stage rejection-sampled 600k reasoning traces from its own RL checkpoint and fine-tuned on them. TinyLM's lab uses the first kind in spirit: `tasks.make_examples` writes the demonstrations from a template, so every one is correct by construction, and `split="train"` / `split="test"` (a fixed hash of the operands) guarantees that no evaluation sum is ever a training sum.
 
 ### Full fine-tuning vs LoRA
 
-Full fine-tuning updates every weight. For a 2.5M-parameter TinyLM that is free; for a 70B model it means 70B parameters plus AdamW's two running averages per parameter (Chapter 4) in memory, and a full copy of the model per task you fine-tune it for. **LoRA (low-rank adaptation)** keeps the pretrained weights frozen and adds, next to each chosen linear layer, a small trainable detour.
+Full fine-tuning updates every weight. For a 380k-parameter TinyLM-nano that is free; for a 70B model it means 70B parameters plus AdamW's two running averages per parameter (Chapter 4) in memory, and a full copy of the model per task. **LoRA (low-rank adaptation)** keeps the pretrained weights frozen and adds, next to each chosen linear layer, a small trainable detour.
 
 ![LoRA: a frozen weight plus a trainable low-rank detour](../figures/15_lora.svg)
 
-In the figure the input `x` takes two paths. The upper path is the frozen weight `W` (192 × 192 for TinyLM-small's `q_proj`, 36,864 numbers). The lower path is two thin matrices: `A` squeezes `x` from 192 dimensions to `r = 8`, and `B` expands it back to 192. Their product `B A` has the same shape as `W`, so the two paths can be added, scaled by `α/r`. What is trained is only `A` and `B`: 8 × 192 + 192 × 8 = 3,072 numbers, 8.3% of `W`. `B` starts at zero, so on step 0 the layer computes exactly `W x` and training moves it away from the base model gradually. After training, `W + (α/r) B A` is computed once and written back into `W` (`merge_lora`), so the served model is an ordinary model with no extra cost. The rank `r` bounds how much the adapter can change: the update `B A` has at most 8 independent directions. Hu et al. (2021) found that surprisingly small ranks (1 to 8 in their GPT-3 experiments) match full fine-tuning on most tasks, and the current evidence (Biderman et al., 2024, "LoRA Learns Less and Forgets Less") is that LoRA under-performs full fine-tuning on tasks that need new knowledge, such as continued pretraining on code, and matches it on format and style tasks, while also forgetting less of the base model's abilities. The lab measures both halves of that claim.
+In the figure the input `x` takes two paths. The upper path is the frozen weight `W` (192 × 192 for TinyLM-small's `q_proj`, 36,864 numbers). The lower path is two thin matrices: `A` squeezes `x` from 192 dimensions to `r = 8`, and `B` expands it back to 192. Their product `B A` has the same shape as `W`, so the two paths can be added, scaled by `α/r`. Only `A` and `B` train: 8 × 192 + 192 × 8 = 3,072 numbers, 8.3% of `W`. `B` starts at zero, so on step 0 the layer computes exactly `W x`. After training, `W + (α/r) B A` is computed once and written back into `W` (`merge_lora`), so the served model is an ordinary model with no extra cost. The **rank** `r` bounds how much the adapter can change: the update `B A` has at most 8 independent directions. Hu et al. (2021) found small ranks match full fine-tuning on many tasks; the current evidence (Biderman et al., 2024, "LoRA Learns Less and Forgets Less") is that LoRA under-performs full fine-tuning on tasks that need new capability, and forgets less of the base model's abilities. The lab measures both halves on the digit task.
 
 An analogy: LoRA is an errata sheet clipped to a printed book instead of a reprint: small, swappable, and pasteable into the text for a clean copy. Its limit: an erratum can change any sentence, while a rank-8 update can only move a weight matrix along eight directions.
 
 ## The idea in code
 
-The library file is `llm/sft.py` (about 300 lines) on top of `llm/chat.py` from Chapter 14. The imports:
+The library file is `llm/sft.py` (about 330 lines) on top of `llm/chat.py` from Chapter 14. The imports:
 
 ```python
 import copy, torch
 from llm.sft import SFTConfig, sft_train, build_sft_dataset, sft_loss, describe_mask
-from llm.sft import LoRALinear, apply_lora, merge_lora, trainable_params, respond
-from llm.pipeline import get_tokenizer, get_base_model, run_path
+from llm.sft import LoRALinear, apply_lora, trainable_params, respond
+from llm.pipeline import get_tokenizer, get_base_model, get_tokens
 from llm.tasks import make_examples
-from llm.evals import eval_tasks
+from llm.evals import eval_tasks, perplexity
 tok = get_tokenizer()
 base, _ = get_base_model(quick=True)              # TinyLM-nano: 295,584 non-embedding params
+train_tokens, val_tokens = get_tokens(tok)        # the Storyland pretraining stream, for replay and perplexity
 ```
 
 ### Step 1: instruction examples become masked sequences
@@ -66,49 +75,59 @@ base, _ = get_base_model(quick=True)              # TinyLM-nano: 295,584 non-emb
 `tasks.make_examples` produces `TaskExample`s: a task name, a user prompt, and a reference answer with a checker. `build_sft_dataset` renders each one with the system prompt and tokenizes it into `(ids, mask)`.
 
 ```python
-train = make_examples(2000, seed=1, tasks=["upper", "reverse", "add", "count"])
-train[0].prompt, train[0].answer            # ('Write in capitals: goat', 'GOAT')
-data = build_sft_dataset(tok, train)        # list of (ids, mask), 2000 long
+train = make_examples(9000, seed=1, tasks=["add"], split="train")   # labelled sums, never a test-split pair
+test = make_examples(100, seed=2, tasks=["add"], split="test")      # held-out sums, for evaluation only
+train[0].prompt, train[0].answer          # ('What is 9 7 + 8?', '9 7 + 8 = 1 0 5')
+data = build_sft_dataset(tok, train[:100])                          # list of (ids, mask)
 ids, mask = data[0]
-len(ids), sum(mask)                          # (64, 5): G, O, A, T and <|end|>
+len(ids), sum(mask)                       # (71, 14)
 print(describe_mask(tok, ids, mask))
-# <|bos|><|system|>You are TinyLM, a helpful assistant. Answer briefly.<|end|><|user|>Write in capitals: goat<|end|><|assistant|>[G][O][A][T][<|end|>]
+# <|bos|><|system|>You are TinyLM, a helpful assistant. Answer briefly.<|end|><|user|>What is 9 7 + 8?<|end|><|assistant|>[9][ ][7][ +][ ][8][ =][ ][1][ ][0][ ][5][<|end|>]
 ```
 
-`max_len` truncates conversations longer than the model's context window, `min(cfg.max_len, model.cfg.max_seq_len)` (the RoPE position tables of Chapter 5 only reach that far); with 60-to-70-token examples and a 128-token nano model it never fires here, but it is the line that prevents a crash on a long document in a real set.
+The trainable part is the restated sum, the answer digits with the space tokens between them, and `<|end|>`. The answer restates the question (`2 3 + 4 5 = 6 8`, not just `6 8`) because `tasks.strict_verify` checks the operands in later chapters and because a restated question is context the model can attend to while it computes. `max_len` truncates conversations longer than the model's context window, `min(cfg.max_len, model.cfg.max_seq_len)` (the RoPE position tables of Chapter 5 only reach that far); at about 70 tokens per example it never fires here.
 
 ### Step 2: the loss is masked cross-entropy
 
 ```python
 pad_id = tok.special_tokens["<|pad|>"]
 loss = sft_loss(base, data[:16], pad_id, "cpu")   # collate -> (B=16, T-1) x, y, m; model(x, targets=y, loss_mask=m)
-loss.item()                                         # 7.84: the base model finds assistant tokens very surprising (ln 871 = 6.77 would be uniform)
+loss.item()                                         # 4.73: the base model finds these assistant tokens very surprising
 ```
 
 `sft_loss` is four lines: `collate` the batch, call the model with `targets` and `loss_mask`, and return the loss. Inside `TinyLM.forward`, the loss function computes per-token cross-entropy, multiplies by the mask and divides by the mask's sum:
 
 $$\mathcal{L}_{\text{SFT}} = \frac{\sum_t m_t \,\big(-\log p_\theta(y_t \mid x_{\le t})\big)}{\sum_t m_t}$$
 
-Read this as: average the surprise at the correct next token over the assistant positions only. Dividing by `Σ m` rather than by the sequence length keeps the loss on the same scale as pretraining (nats per *trained* token), so "loss 2.3" means the same thing in both loops. Two conversations with 5 and 58 trainable tokens contribute in proportion to their trainable tokens, which is the standard choice and slightly favours long answers; a per-example normalisation is the main alternative.
+Read this as: average the surprise at the correct next token over the assistant positions only. Dividing by `Σ m` rather than by the sequence length keeps the loss on the same scale as pretraining (nats per *trained* token), so "loss 2.3" means the same thing in both loops. Conversations with more trainable tokens contribute more, which is the standard choice and slightly favours long answers; per-example normalisation is the main alternative.
 
 ### Step 3: the loop is the pretraining loop with a mask
 
-`sft_train` is the training loop of Chapter 10 with three edits: batches are shuffled *conversations* rather than random windows of a token stream; the loss is `sft_loss`; and every `eval_every` steps it also runs `eval_tasks` on the validation examples, so the history carries an accuracy curve next to the loss curve. Everything else, AdamW, warmup, cosine decay, gradient clipping, is shared through `llm/optim.py`.
+`sft_train` is the training loop of Chapter 10 with three edits: batches are shuffled *conversations* rather than random windows of a token stream; the loss is `sft_loss`; and every `eval_every` steps it runs `eval_tasks` on the validation examples, so the history carries an accuracy curve next to the loss curve. AdamW, warmup, the LR schedule and gradient clipping are shared through `llm/optim.py`.
 
 ```python
-cfg = SFTConfig(steps=750, batch_size=16, lr=1e-3, warmup_steps=20, schedule="cosine", eval_every=150)
+cfg = SFTConfig(steps=1200, lr=1e-3, schedule="constant", eval_every=400, eval_max_new_tokens=24)
 model = copy.deepcopy(base)
-hist = sft_train(model, tok, train, cfg, val_examples=make_examples(32, seed=2, tasks=["upper", "reverse", "add", "count"]))
-hist.train_loss[0], hist.train_loss[-1], hist.val_acc    # 9.07, 1.19, [0.19, 0.25, 0.44, 0.50, 0.56]  (nano; seeded, so these repeat on CPU; a minute or two when the CPU is idle)
+hist = sft_train(model, tok, train, cfg, val_examples=test, verbose=False)
+hist.val_acc                              # [0.01, 0.04, 0.29] at steps 400, 800, 1200 (seeded; about a minute)
 ```
 
-The defaults in `SFTConfig` encode the folklore of the stage, with one deliberate exception. Production SFT of a 7B-to-70B model uses an `lr` of `1e-5` to `2e-5`, roughly ten times below its pretraining rate, because the model is already in a good basin and a large step leaves it. `SFTConfig.lr` is `1e-3`, the *same* as TinyLM's pretraining rate, because TinyLM is thousands of times smaller and was not pretrained near its optimal rate: at `3e-4` the nano model learns nothing usable in 300 steps, and the comment in `llm/sft.py` records that sweep. The "pretraining LR / 10" rule is a rule for large models in a good basin, not a constant. `weight_decay = 0` because decay pulls weights toward zero, away from the pretrained solution. `epochs` is usually 1 to 3: a third epoch on a small set shows up as validation loss rising while accuracy plateaus. `max_len = 192` truncates; `grad_clip = 1.0` as always; `eval_max_new_tokens = 16` keeps the periodic evals short, because every course answer fits in 12 tokens plus `<|end|>`.
+The defaults in `SFTConfig` encode the folklore of the stage, with one deliberate exception. Production SFT of a 7B-to-70B model uses an `lr` of `1e-5` to `2e-5`, roughly a tenth of its pretraining rate, because the model is already in a good basin and a large step leaves it. `SFTConfig.lr` is `1e-3`, the *same* as TinyLM's pretraining rate: TinyLM is thousands of times smaller, and at `3e-4` nano learns nothing usable in 300 steps (the comment in `llm/sft.py` records the sweep). `weight_decay = 0` because decay pulls weights away from the pretrained solution. `eval_max_new_tokens` must cover the longest answer: a spelled sum such as `9 9 + 9 9 = 1 9 8` is 15 tokens, so every arithmetic evaluation in Part III uses 24. The lab uses `schedule="constant"` for its comparisons, so that the accuracy logged at step 400 is what a 400-step run would have reached; the library default is cosine decay.
 
-A compute note on `system`. `SFTConfig.system` is the system prompt rendered into every example (`tasks.SYSTEM_PROMPT` by default); `None` omits the turn. It is not cosmetic: in the lab's data the system turn is 43 of the 63 tokens of an average example, so dropping it shrinks an example to 20 tokens and raises the trainable fraction from 8% to 25%, which makes a step about three times cheaper for the same number of assistant tokens. The price is that the model then never sees a system turn, so `respond` and `eval_tasks` must be called with the same `system=None` (both take the argument, and `sft_train` passes its own through to its periodic evals); otherwise the model is evaluated under a prompt it was never trained with, the mismatch Chapter 21 calls "train with the prompt you serve with". The labs keep the default so that every checkpoint in `runs/` answers under one prompt.
+`SFTConfig.system` is the system prompt rendered into every example (`tasks.SYSTEM_PROMPT` by default); `None` omits the turn. It is 43 of the roughly 70 tokens of an addition example, so dropping it makes a step much cheaper, and it changes what is learned: Exercise 6 shows by how much. The price is that `respond` and `eval_tasks` must then be called with the same `system=None`, or the model is evaluated under a prompt it never trained with (Chapter 21's "train with the prompt you serve with"). The labs keep the default so that every checkpoint in `runs/` answers under one prompt.
 
-### Step 4: packing
+### Step 4: replay
 
-Each of the lab's examples is about 63 tokens, and the small model's window is 256. `collate` pads every batch to its longest row, which wastes little here because the rows are all the same length. In a real instruction set, lengths range from 20 tokens to 8,000, and padding every batch to its longest row wastes most of the compute. **Packing** concatenates several conversations into one window of the model's full length, separated by `<|eos|>` (or `<|end|>`), and trains on the whole window in one forward pass, exactly as `tokenize_and_pack` did for pretraining in Chapter 10. The one subtlety is attention: in a plain packed window, the tokens of the second conversation can attend to the first. Most 2024 recipes ignored that (the model learns to reset at `<|eos|>`); careful 2026 recipes use a block-diagonal attention mask so that each conversation only sees itself, which FlashAttention's variable-length kernels support at no extra cost. `sft_train` pads rather than packs, and Exercise 3 asks you to change that.
+Fine-tuning on one narrow task moves every weight toward that task, and the model loses what pretraining built: **catastrophic forgetting**, measured here as Storyland perplexity on held-out text. The standard, cheap fix is **replay**: mix a slice of the old data back in. `sft_train` does it per step: with `replay_weight > 0` it draws a few random windows from the pretraining stream and adds their plain next-token loss, times the weight, to the SFT loss.
+
+```python
+cfg = SFTConfig(steps=1200, lr=1e-3, schedule="constant", replay_weight=0.5)
+model = copy.deepcopy(base)
+sft_train(model, tok, train, cfg, verbose=False, replay_tokens=train_tokens)
+perplexity(model, val_tokens, batch_size=8, n_batches=8)   # 2.76 (the base: 2.89; without replay: 2,627)
+```
+
+Read the change as one line inside the loop: `loss = sft_loss(...) + 0.5 * model(xr, yr)[1]`, where `(xr, yr)` are 8 random 128-token windows of Storyland. It costs about 1.6× the wall-clock at nano's size and keeps the model a storyteller. Chapter 13 mixed old data into mid-training for the same reason.
 
 ### Step 5: LoRA in three functions
 
@@ -117,165 +136,163 @@ lora = copy.deepcopy(base)
 apply_lora(lora, rank=8)                            # freezes everything, wraps q,v,o,gate,up,down in every block
 q = lora.blocks[0].attn.q_proj                      # a LoRALinear
 q.base.weight.shape, q.lora_A.shape, q.lora_B.shape  # (96, 96), (8, 96), (96, 8) for nano
-trainable_params(lora), sum(p.numel() for p in base.parameters())   # (37,632, 379,200): 9.9% (150,528 of 2,529,024 = 6.0% for small)
+trainable_params(lora), sum(p.numel() for p in base.parameters())   # (37,632, 379,200): 9.9%
 ```
 
-`LoRALinear.forward` is one line, `self.base(x) + (x @ A.T @ B.T) * scale`, with `scale = α/r` and `α = 2r` by default. Because `B` is initialised to zero, `lora(x)` equals `base(x)` before the first step; the lab checks this to `1e-5`. `sft_train` with `cfg.lora_rank > 0` calls `apply_lora`, filters the optimizer down to parameters with `requires_grad`, trains, and calls `merge_lora`, which copies `W + scale · B @ A` into each base weight and puts the plain `nn.Linear` back, so the returned model saves and loads like any TinyLM. `apply_lora` is idempotent: a model that already carries adapters is returned unchanged, so calling it yourself before `sft_train` neither double-wraps the layers nor freezes the adapters.
+`LoRALinear.forward` is one line, `self.base(x) + (x @ A.T @ B.T) * scale`, with `scale = α/r` and `α = 2r` by default. Because `B` starts at zero, `lora(x)` equals `base(x)` before the first step; the lab checks this to `1e-5`. `sft_train` with `cfg.lora_rank > 0` calls `apply_lora`, filters the optimizer down to parameters with `requires_grad`, trains, and calls `merge_lora`, which copies `W + scale · B @ A` into each base weight and puts the plain `nn.Linear` back, so the returned model saves and loads like any TinyLM. `apply_lora` is idempotent: calling it yourself before `sft_train` neither double-wraps the layers nor freezes the adapters.
 
-### Step 6: talking to it
+### Step 6: talking to it, and grading on held-out items
 
 ```python
-respond(model, tok, "Write in capitals: kite")      # 'KITE' after SFT (the base said '=  +  =  =  +  + 78')
-eval_tasks(model, tok, val, max_new_tokens=16).table()   # a markdown table with a bootstrap CI per task
+respond(model, tok, test[0].prompt, max_new_tokens=24)    # '1 0 + 4 6 = 5 6' (the replay model from step 4)
+print(eval_tasks(model, tok, test, max_new_tokens=24).table())   # | add | 100 | 0.35 | [0.26, 0.44] |  (and an **all** row)
 ```
 
-`respond` encodes the system and user turns with `chat.encode_chat` (role ids from the template, content with `allowed_special=False`, a trailing `<|assistant|>`), decodes greedily and stops at `<|end|>`. `eval_tasks` does that for every example and grades with `tasks.verify`; `EvalResult.table()` adds a 95% **bootstrap confidence interval** (resample the items with replacement 1,000 times and read off the spread of the mean; Chapter 23) so that a difference of 0.05 on 32 items is not over-read.
+`respond` encodes the system and user turns with `chat.encode_chat` (role ids from the template, content with `allowed_special=False`, a trailing `<|assistant|>`), decodes greedily and stops at `<|end|>`. `eval_tasks` does that for every example and grades with `tasks.verify`, which reads the number after the last `=` and accepts both `6 8` and `68`. `EvalResult.table()` adds a 95% **bootstrap confidence interval** (resample the items with replacement 1,000 times and read off the spread of the mean; Chapter 23): with 100 items it is about ±0.09, with 200 about ±0.07, so two runs 0.05 apart are not distinguishable.
 
 ## Worked example 🧪
 
 ```bash
-python3 labs/lab15_sft.py            # quick: TinyLM-nano, 750 steps full FT + 750 LoRA, saves runs/sft_nano.pt (about 1.5 min on an idle 4-core CPU, 10+ min when shared)
-python3 labs/lab15_sft.py --full     # TinyLM-small, 800 + 800 steps, saves runs/sft_small.pt (later chapters load it)
+python3 labs/lab15_sft.py            # quick: TinyLM-nano throughout, saves runs/sft_nano.pt, about 6 minutes of compute (355 s)
+python3 labs/lab15_sft.py --full     # 200 held-out sums, sampled accuracy and pass@8; the multi-task demo on TinyLM-small -> runs/sft_small.pt, about 9 minutes (515 s)
 ```
 
-The lab has seven sections; the quick run trains TinyLM-nano (295,584 non-embedding parameters) and the full run TinyLM-small (2,361,792). Section 1 prints the data and the first example through the template, then the fact that sets the budget: the first 200 examples are 12,627 tokens of which 1,002 (8%) are trainable, and 750 steps of 16 examples is 12,000 conversations, 6.0 epochs over the 2,000-example set. Sixteen of 48 (quick: 11 of 32) validation prompts also occur in the training set, because the 55-word pool repeats; `add` prompts are fresh.
+Everything except the `--full` multi-task demo runs on TinyLM-nano (295,584 non-embedding parameters), so `--full` repeats the quick experiments on 200 held-out sums instead of 100 and adds sampled accuracy and pass@8 (both defined in section 4). The numbers below are from the quick run unless marked; every run is seeded, so they repeat on the same machine, and only the wall-clock column moves with CPU load.
 
-Section 2 is the baseline. The base model scores 0.00 on every task, and the table's confidence intervals are `[0.00, 0.00]` because there is nothing to resample:
-
-```
-| task | n | accuracy | 95% CI |
-|---|---:|---:|---|
-| add | 10 | 0.00 | [0.00, 0.00] |
-| count | 10 | 0.00 | [0.00, 0.00] |
-| reverse | 6 | 0.00 | [0.00, 0.00] |
-| upper | 6 | 0.00 | [0.00, 0.00] |
-| **all** | 32 | 0.00 | [0.00, 0.00] |
-  'How many words: purple shell'           -> '=  +  =  = 78.'
-  'What is 20 + 55?'                       -> '+   78.'
-Storyland val perplexity before SFT: 2.90
-```
-
-Every base answer runs to the 16-token limit, because the base model has never produced `<|end|>`. Storyland perplexity of 2.90 (2.06 for small) is the number to remember: it is what SFT will damage.
-
-Section 3 is the fine-tune. The log prints the masked loss every 50 steps and, every 150, the validation loss and per-task accuracy:
+Section 1 shows the data and the split:
 
 ```
-[sft] 2000 examples | 750 steps | batch 16 | 379,200 trainable params
-step     0 | loss 9.0731 | lr 5.00e-05 | grad_norm 11.90
-   val loss 2.0840 | accuracy 0.19 (add=0.00 count=0.60 reverse=0.00 upper=0.00)     <- step 150
-   val loss 1.6243 | accuracy 0.25 (add=0.00 count=0.80 reverse=0.00 upper=0.00)     <- step 300
-   val loss 1.3134 | accuracy 0.44 (add=0.00 count=1.00 reverse=0.33 upper=0.33)     <- step 450
-   val loss 1.1553 | accuracy 0.50 (add=0.00 count=0.80 reverse=0.50 upper=0.83)     <- step 600
-   val loss 1.0471 | accuracy 0.56 (add=0.00 count=0.80 reverse=0.67 upper=1.00)     <- step 749
-full FT: 42s for 750 steps (0.06s/step) | loss 9.07 -> 1.19
+  'What is 9 7 + 8?' -> '9 7 + 8 = 1 0 5'
+  <|bos|><|system|>You are TinyLM, a helpful assistant. Answer briefly.<|end|><|user|>What is 9 7 + 8?<|end|><|assistant|>[9][ ][7][ +][ ][8][ =][ ][1][ ][0][ ][5][<|end|>]
+  71 tokens, 14 trainable: the restated sum, the answer digits (with the spaces between them) and <|end|>
+  9000 labelled train-split sums (5,714 distinct pairs) | 100 held-out test-split sums (94 distinct) | overlap 0
+✅ no held-out sum appears in the training labels (tasks.in_test_split)
+  plain     '97 + 8 = 105'             ->  7 tokens: 97| +| |8| =| |105
+  digits    '9 7 + 8 = 1 0 5'          -> 13 tokens: 9| |7| +| |8| =| |1| |0| |5
+  reversed  '9 7 + 8 = 5 0 1'          -> 13 tokens: 9| |7| +| |8| =| |5| |0| |1
 ```
 
-Read the accuracy column as a story in three acts. By step 150 the model answers in the format (every answer is short and ends with `<|end|>`) and has learned `count`, the task whose answer is one digit determined by a length. Between 300 and 450, `upper` and `reverse` switch on: until then the model was producing plausible uppercase strings that ignored the prompt word (`Write in capitals: map` → `BARE` in an earlier 300-step run), and the jump is the moment attention from the answer position to the prompt's word token forms, the same copy circuit that Chapter 5 drew. `add` never moves: two-digit addition with carries is not a shallow transformation of the prompt, and 750 steps of imitation do not install it, which is Chapter 19's job. The loss falls from 9.07 to 1.19, but the number that matters is the accuracy table after training:
+The 9,000 labels are drawn with replacement from the roughly 9,000 train-split pairs, so they cover 5,714 distinct sums, and none of the 100 test sums. Section 2 is the baseline: the base model answers every sum with `+ 78 = 78`, scores 0.00, and has a Storyland perplexity of 2.89, the number SFT will put at risk. (Storyland's pretraining text contains arithmetic written the plain way, `What is 23 + 45?` / `Answer: 23 + 45 = 68.`, which is why the base model's babble is plus signs and numbers.)
+
+Section 3 is the multi-task demo, 2,000 examples of `upper`, `reverse`, `count` and `add` with replay, cosine LR, 750 steps; this is the checkpoint `runs/sft_nano.pt` that Labs 14, 24 and 29 look for:
 
 ```
-| task | n | accuracy | 95% CI |
-|---|---:|---:|---|
-| add | 10 | 0.00 | [0.00, 0.00] |
-| count | 10 | 0.80 | [0.50, 1.00] |
-| reverse | 6 | 0.67 | [0.33, 1.00] |
-| upper | 6 | 1.00 | [1.00, 1.00] |
-| **all** | 32 | 0.56 | [0.38, 0.72] |
-  [count  ] 'How many words: purple shell'           -> '2'                    ✓ (want '2')
-  [add    ] 'What is 20 + 55?'                       -> '75 + 63 = 118'        ✗ (want '20 + 55 = 75')
-  [reverse] 'Reverse the word: red'                  -> 'raer'                 ✗ (want 'der')
-  [upper  ] 'Write in capitals: map'                 -> 'MAP'                  ✓ (want 'MAP')
-  [reverse] 'Reverse the word: garden'               -> 'nedrag'               ✓ (want 'nedrag')
+  upper/reverse validation prompts also in the training set: 15/15 (their words come from one 55-word list)
+   val loss 1.2946 | accuracy 0.12 (add=0.00 count=0.50 reverse=0.00 upper=0.00)     <- step 250
+   val loss 0.7817 | accuracy 0.38 (add=0.00 count=1.00 reverse=0.25 upper=0.27)     <- step 500
+   val loss 0.6055 | accuracy 0.59 (add=0.00 count=1.00 reverse=1.00 upper=0.64)     <- step 750
+  [add    ] 'What is 1 0 + 4 6?'               -> '1 0 + 4 6 = 6 0'      ✗ (want '1 0 + 4 6 = 5 6')
+  [upper  ] 'Write in capitals: brown'         -> 'BROWN'                ✓ (want 'BROWN')
+  [reverse] 'Reverse the word: ring'           -> 'gnir'                 ✓ (want 'gnir')
+  750 steps in 53s | add (498 labels): 0.00 on 50 TRAINING sums vs 0.00 on 50 HELD-OUT sums | Storyland perplexity 2.89 -> 2.73
+✅ every reply is short and ends with <|end|>: the format is learned
 ```
 
-The `add` answer is the most instructive line: `75 + 63 = 118` has the *shape* of a correct answer (two numbers, a plus, an equals sign, a sum that is actually right for the numbers it wrote) and nothing to do with the question. That is format without capability, learned in one afternoon. The confidence intervals are wide because the quick validation set has six `upper` items; `[0.33, 1.00]` for `reverse` means the 0.67 could be anywhere in that range, and the full run's 48 items narrow them.
+Read it in three parts. The *format* arrives first, and completely: every reply is short and terminated, and the `add` reply restates the sum and puts a number after `=`. `count` (one digit determined by a length) is learned by step 500, `reverse` and most of `upper` by step 750; `upper` lags because the capital letters are byte tokens the model has almost never produced (Chapter 14). But all fifteen `upper` and `reverse` validation prompts were also training prompts, because the words come from one 55-word list, so those accuracies measure *recall of seen items*, not a skill. And `add` scores 0.00 even on its own training sums: 498 labels shared with three other tasks over 750 steps is not enough to fit addition at all. The answer `1 0 + 4 6 = 6 0` is format without capability. Storyland perplexity *fell* (2.89 to 2.73) because every step also replayed pretraining text.
 
-The forgetting measurement follows:
-
-```
-Storyland val perplexity: 2.90 before -> 821.65 after SFT (+28249%): this is catastrophic forgetting, measured
-saved runs/sft_nano.pt (accuracy 0.56)
-```
-
-A perplexity of 822 on the text the model was pretrained on means it has, for practical purposes, forgotten how to write Storyland prose: every weight moved toward four narrow tasks, with no replay data to hold it in place. The checkpoint is saved regardless, because the later chapters need an instruction follower, not a storyteller; Exercise 4 adds replay and shows how cheap the fix is.
-
-Section 5 is LoRA. A throwaway copy of the base is wrapped so you can look at the adapters:
+Section 4 is the chapter's central experiment: the same 9,000 sums, the same 1,200 steps at constant LR, three spellings, graded on the 100 held-out sums at steps 400, 800 and 1,200:
 
 ```
-wrapped 18 linear layers; block 0 q_proj: W (96, 96) frozen, A (8, 96) + B (96, 8) trainable, scale alpha/r = 2.0
-trainable params: 37,632 (LoRA) vs 379,200 (full) = 9.9%
+  plain     replay 0.0          held-out acc by step  400:0.05  800:0.10  1200:0.10 | 46s
+  digits    replay 0.0          held-out acc by step  400:0.01  800:0.04  1200:0.29 | 54s
+  reversed  replay 0.0          held-out acc by step  400:0.01  800:0.48  1200:0.79 | 54s
+  plain     'What is 10 + 46?'       -> '10 + 46 = 60'             (want '10 + 46 = 56')
+  digits    'What is 1 0 + 4 6?'     -> '1 0 + 4 6 = 5 6'          (want '1 0 + 4 6 = 5 6')
+  reversed  'What is 1 0 + 4 6?'     -> '1 0 + 4 6 = 6 5'          (want '1 0 + 4 6 = 6 5')
+```
+
+The plain spelling plateaus at 0.10 from step 800 on: whatever it can get right without a rule, it has. The digit spellings sit near zero for 800 steps and then jump, which looks like a procedure being found rather than facts accumulating one at a time; reversed jumps earlier (0.48 at step 800) and ends at 0.79, digits ends at 0.29. On 200 held-out sums the `--full` run agrees, and adds two sampled columns:
+
+```
+  plain     replay 0.0          held-out acc by step  400:0.05  800:0.08  1200:0.07 | sampled 0.050 pass@8 0.32 | 43s
+  digits    replay 0.0          held-out acc by step  400:0.01  800:0.06  1200:0.25 | sampled 0.181 pass@8 0.69 | 53s
+  reversed  replay 0.0          held-out acc by step  400:0.01  800:0.49  1200:0.81 | sampled 0.640 pass@8 0.87 | 49s
+```
+
+"Sampled" is the mean accuracy of eight answers drawn at temperature 1 on 100 held-out sums, and **pass@k** is the fraction of sums for which at least one of k samples is right (here k = 8). Pass@8 is the generous view: the digit model's greedy answer is right a quarter of the time, but some sample is right on 69% of sums, so the procedure is partly there and sampling finds it; for plain numbers it is 32%. That gap between pass@8 and greedy accuracy is the headroom Chapter 19's RL turns into greedy accuracy.
+
+How far to trust the ordering? Bootstrap intervals on 100 items are about ±0.09, so 0.10 vs 0.79 is unambiguous, and 0.29 vs 0.10 is confirmed by the `--full` run's 200 items (0.25 vs 0.07). Which digit spelling jumps first is more fragile: a probe run while building the course, identical except for `SFTConfig(system=None)`, got digits 0.85 and reversed 0.47 at step 1,200: the opposite order. The robust conclusion, true in every run, is digits ≫ plain; Exercise 6 asks you to see this for yourself.
+
+Section 5 repeats the digit run with replay:
+
+```
+  run              held-out acc  Storyland ppl   time
+  no replay                0.29   2.89 -> 2627.28    54s
+  replay 0.5               0.35   2.89 -> 2.76       88s
+✅ without replay Storyland perplexity explodes (2.89 -> 2627): catastrophic forgetting
+```
+
+Without replay, 1,200 steps of addition destroy the model's prose: a perplexity of 2,627 is worse than guessing uniformly among the roughly 870 tokens the tokenizer actually has. With replay it ends at 2.76, below its starting point, for about 1.6× the wall-clock. Held-out accuracy also rose, from 0.29 to 0.35 on 100 items (inside the noise) and from 0.25 to 0.38 on the `--full` run's 200 (pass@8 0.69 to 0.71); the course's separate measurement with 4,000 labels and cosine decay saw the same direction (24.5% to 44%), because replay acts as a regulariser. It is not guaranteed: the no-system-prompt probe saw replay cost accuracy (0.85 to 0.61). The perplexity effect is the one that holds every time, and it is why every SFT checkpoint the labs save is trained with replay.
+
+Section 6 is LoRA on the same task, no replay:
+
+```
+  trainable params: 37,632 (LoRA) vs 379,200 (full) = 9.9%
 ✅ at initialisation B = 0, so the LoRA model computes exactly what the base did
+  LoRA    'What is 1 0 + 4 6?'     -> '1 0 + 4 6 = 6 78'
+  method                trainable held-out acc  Storyland ppl   time
+  full FT                 379,200         0.29        2627.28    54s
+  full FT + replay        379,200         0.35           2.76    88s
+  LoRA r=8                 37,632         0.00         214.52    49s
+  one training step, evals excluded: full FT 37 ms | LoRA 36 ms
 ```
 
-Then a fresh copy is trained through `sft_train(..., lora_rank=8)` for the same 750 steps at a higher learning rate, and the comparison table is printed:
+"LoRA learns less and forgets less", both halves in one row. Rank-8 adapters learn the format (`1 0 + 4 6 = 6 78`, restated sum and all) and not the procedure: 0.00 on held-out sums, where full fine-tuning reached 0.29. Its perplexity of 215 is twelve times better than full fine-tuning's 2,627 and still nearly eighty times worse than replay's 2.76, so a small rank limits forgetting without preventing it. On cost, the micro-benchmark is a tie (37 ms against 36 ms): at nano's size the activation-gradient work LoRA does not skip is most of the step. LoRA's reliable win is memory (no AdamW moments for frozen weights), which matters at 70B, not at 380k.
+
+The `--full` run trains the multi-task demo on TinyLM-small instead, and saves `runs/sft_small.pt`:
 
 ```
-method         trainable  steps    time  s/step  accuracy  upper  reverse   add  count    ppl
-full FT          379,200    750     42s    0.06      0.56   1.00     0.67  0.00   0.80 821.65
-LoRA r=8          37,632    750     45s    0.06      0.25   0.00     0.00  0.00   0.80  22.21
-one training step, evals excluded: full FT 48 ms | LoRA 52 ms
+  upper/reverse validation prompts also in the training set: 27/27 (their words come from one 55-word list)
+| add | 11 | 0.00 | [0.00, 0.00] |
+| count | 10 | 0.80 | [0.50, 1.00] |
+| reverse | 12 | 1.00 | [1.00, 1.00] |
+| upper | 15 | 1.00 | [1.00, 1.00] |
+| **all** | 48 | 0.73 | [0.60, 0.83] |
+  800 steps in 207s | add (498 labels): 0.06 on 50 TRAINING sums vs 0.02 on 50 HELD-OUT sums | Storyland perplexity 1.97 -> 1.94
 ```
 
-Two things to read off. First, "LoRA learns less and forgets less" in one row: with a tenth of the parameters and the same steps, rank-8 LoRA on nano learns the format and `count` and never gets the copy tasks (its validation loss flattens at 3.8 against 1.05 for full fine-tuning), while its Storyland perplexity is 22 instead of 822. The rank bounds how far each weight matrix can move, in both directions. Second, the cost. The wall-clock column includes the periodic evaluations, which are slow for a model that has not learned to stop, so the honest comparison is the micro-benchmark on the last line: 48 ms against 52 ms on an idle CPU, no saving at all. (On a shared CPU that line is noise: the loaded review run measured 2,947 ms against 837 ms, a spread that says more about the other jobs than about LoRA; benchmark on an idle machine before drawing the conclusion.) Frozen weights need no weight-gradient matmuls and the optimizer touches 37k numbers instead of 379k, but at TinyLM's size the activation-gradient work, which LoRA does not skip, is most of the step. LoRA's reliable win is memory (the Adam moments for 2.5M, or 70B, parameters that are never allocated); the speed-up is a bonus that only appears once the weight matmuls dominate. The lab's checks confirm `sft_train` merged the adapters back and that the result has the same parameter names as the base. The whole quick run takes 94 s on an idle 4-core CPU; the final review run, on the same CPU with a load average above 10 from other jobs, took 25 minutes (925 s and 381 s for the two trainings) and produced identical accuracies and perplexities, because the run is seeded. Wall-clock is the one column of the table that is not reproducible.
+The bigger model recalls every seen word in both copy tasks and still does not add: three of 50 training sums and one of 50 held-out sums, too few to call either way. Addition is learned by the dedicated runs of section 4 and by the shared checkpoints, not by a 500-label slice of a mixed set.
 
-The `--full` run does the same with TinyLM-small on 48 validation items and 800 steps, and gets the copy tasks completely:
-
-```
-[sft] 2000 examples | 800 steps | batch 16 | 2,529,024 trainable params
-   val loss 1.6001 | accuracy 0.25 (add=0.00 count=0.67 reverse=0.00 upper=0.00)     <- step 150
-   val loss 0.7381 | accuracy 0.52 (add=0.00 count=0.94 reverse=0.44 upper=0.50)     <- step 300
-   val loss 0.4013 | accuracy 0.67 (add=0.00 count=0.94 reverse=0.89 upper=0.88)     <- step 450
-   val loss 0.3276 | accuracy 0.73 (add=0.00 count=1.00 reverse=1.00 upper=1.00)     <- step 600
-   val loss 0.2997 | accuracy 0.73 (add=0.08 count=0.94 reverse=1.00 upper=1.00)     <- step 799
-full FT: 674s for 800 steps (0.84s/step) | loss 13.12 -> 0.11
-| task | n | accuracy | 95% CI |
-|---|---:|---:|---|
-| add | 13 | 0.08 | [0.00, 0.23] |
-| count | 18 | 0.94 | [0.83, 1.00] |
-| reverse | 9 | 1.00 | [1.00, 1.00] |
-| upper | 8 | 1.00 | [1.00, 1.00] |
-| **all** | 48 | 0.73 | [0.60, 0.85] |
-  [add    ] 'What is 20 + 55?'                       -> '20 + 55 = 77'         ✗ (want '20 + 55 = 75')
-  [add    ] 'What is 23 + 57?'                       -> '23 + 57 = 80'         ✓ (want '23 + 57 = 80')
-Storyland val perplexity: 2.06 before -> 181.69 after SFT (+8728%): this is catastrophic forgetting, measured
-saved runs/sft_small.pt (accuracy 0.73)
-
-method         trainable  steps    time  s/step  accuracy  upper  reverse   add  count    ppl
-full FT        2,529,024    800    674s    0.84      0.73   1.00     1.00  0.08   0.94 181.69
-LoRA r=8         150,528    800    435s    0.54      0.38   0.00     0.00  0.00   1.00   5.96
-one training step, evals excluded: full FT 201 ms | LoRA 187 ms
-```
-
-The larger model learns the copy tasks earlier (0.88 on `upper` by step 450 against 0.33 for nano) and gets them all by step 600, with the training loss at 0.11 by the end. `add` creeps to 0.08: the model now copies the two operands correctly (`20 + 55 = 77`) and gets the sum wrong, which is the honest state of a model that has learned the procedure's *shape*, and an intermediate step that Chapter 19's verifiable reward will push the rest of the way. The confidence interval on `all`, `[0.60, 0.85]` with 48 items, is the reminder that 0.73 is not a precise number. Forgetting is milder in absolute terms than for nano (perplexity 182 instead of 822) and still catastrophic; the checkpoint `runs/sft_small.pt` is what Chapters 16 to 20 load. The LoRA row repeats the quick story at 6.0% of the parameters: `count` at 1.00, copy tasks at 0.00 after 800 steps, perplexity 5.96. The full run took 19.5 minutes on a 4-core CPU that other jobs were sharing, about 11 of them the two 800-step trainings; the per-step micro-benchmark there was 201 ms for full fine-tuning against 187 ms for LoRA, the same near-tie as in quick mode.
-
-The lab saves `figures/generated/lab15_sft.png`: the masked training loss for both methods, the validation accuracy curve, and the per-task bars for base, full fine-tuning and LoRA.
+The lab saves `figures/generated/lab15_sft.png`: the three learning curves of section 4, held-out accuracy and Storyland perplexity for full fine-tuning, replay and LoRA, and the multi-task per-task bars.
 
 ## What SFT teaches, and what it does not
 
-Three things are settled. SFT teaches the **format**: after a few hundred steps the model emits `<|end|>`, answers on one line, and puts the sum after the equals sign, because those are the cheapest regularities in the data. SFT teaches **style**: tone, length, the use of markdown, the habit of restating the question, all of which is why R1-distill models "sound like" R1. SFT teaches a **task procedure** when the procedure is shallow enough to imitate: the copy tasks `upper` and `reverse` are learned from a few thousand examples because they are a fixed transformation of the prompt.
+Three things are settled. SFT teaches the **format**: within a few hundred steps the model emits `<|end|>`, answers on one line, and restates the sum before the equals sign, because those are the cheapest regularities in the data. SFT teaches **style**: tone, length, markdown, the habit of restating the question, which is why R1-distill models "sound like" R1. And SFT teaches a **procedure** when the data makes the procedure visible and supplies enough distinct examples of it; the lab's section 4 is the evidence for the first half, and the course's measurements of the shared checkpoints are the evidence for the second (TinyLM-nano, digit format, replay 0.5, 200 held-out sums, measured while building the shared checkpoints whose recipes `llm/pipeline.py` lists):
 
-Two things it does not teach well. It does not add **knowledge**. The Storyland facts the model knows come from pretraining; SFT on a question whose answer the base model cannot already produce does not install the answer, it installs the *habit of answering confidently*, and Gekhman et al. (2024) showed that fine-tuning on unknown facts measurably increases hallucination on known ones. The `add` task is the lab's version: the base model saw two-digit sums in pretraining, so SFT can surface the skill; a task the base never saw would not be learned by SFT at this data size. And SFT does not produce **robust reasoning**. A model fine-tuned on correct chains of thought imitates the surface of the chain; "The False Promise of Imitating Proprietary LLMs" (2023) found that imitation-tuned models matched the teacher's style while their factual accuracy did not improve, and the 2025 shift to RLVR (Chapter 19) is the response: reward the *outcome* and let the model find chains that actually reach it.
+| labelled sums | SFT steps | accuracy on those training sums | held-out accuracy |
+|---:|---:|---:|---:|
+| 300 | 1,500 | 100% | 22% |
+| 500 | 2,000 | 100% | 48% |
+| 500 | 3,500 | 100% | 36.5% |
+| 1,000 | 2,000 | 100% | 94% |
 
-**Catastrophic forgetting** is the cost side. Training on four narrow tasks moves every weight toward those tasks, and the lab measures the damage as Storyland perplexity before and after: 2.90 → 821.65 for nano after 750 steps of full fine-tuning, against 22.2 for LoRA at the same steps. The standard fix is **replay**, mixing a slice of the pretraining (or previous-stage) data into the SFT set, typically 5 to 20 percent, as Chapter 13 did for mid-training; a second is LoRA, which cannot move the weights far, and which the lab's table shows forgetting less. Exercise 4 adds replay and re-measures.
+Read the table as the line between memorisation and generalisation (Chapter 1). Every row fits its training sums perfectly; only the held-out column says whether a rule was learned. Three hundred labels are memorised and barely generalise; a thousand are enough for nano to find the column-and-carry procedure. Training *longer* on the same 500 labels makes held-out accuracy *worse* (48% to 36.5%): past a point, more SFT on the same data is more memorisation. And size does not rescue a small label set: TinyLM-small on 300 labels also fits them perfectly and reaches only 8% held-out, because a bigger model memorises more easily. That 500-label nano model is the shared `student` checkpoint (`pipeline.get_add_sft("student")`): SFT has run out of useful labels there, which is exactly where Chapter 19's RL and Chapter 20's distillation have something to add.
+
+The same caution applies to the lab's multi-task demo. `upper` and `reverse` draw their words from one 55-word list, so every validation word was also a training word, and their high accuracy measures recall of seen items. Only a held-out split, like the arithmetic one, can measure generalisation; a benchmark that leaks its test items into training (Chapter 23's contamination) reports memorisation as capability.
+
+Two things SFT does not teach well. It does not add **knowledge**. The Storyland facts the model knows come from pretraining; SFT on questions whose answers the base model cannot produce installs the *habit of answering confidently*, and Gekhman et al. (2024) showed that fine-tuning on unknown facts measurably increases hallucination on known ones. And SFT does not produce **robust reasoning** from imitation alone: "The False Promise of Imitating Proprietary LLMs" (2023) found imitation-tuned models matched the teacher's style while their factual accuracy did not improve, and the 2025 shift to RLVR (Chapter 19) is the response: reward the *outcome* and let the model find chains that reach it.
+
+**Catastrophic forgetting** is the cost side, and the lab puts a number on it: without replay, 1,200 steps of addition take Storyland perplexity from 2.89 to 2,627; with replay weight 0.5 it ends at 2.76, *below* where it started, because replay is extra pretraining. Production recipes mix 5 to 20 percent of earlier-stage data into SFT for the same reason, and Chapter 13 did it for mid-training. LoRA limits forgetting as a side effect of moving the weights less, which the lab also measures, but it is not a substitute for replay.
 
 ## 🆕 SFT in 2026
 
-- **SFT is a short warm-start, not the main event.** DeepSeek-R1 used a few thousand cold-start examples before RL; Qwen3's report describes its SFT stages as preparation for RL and as the place where thinking and non-thinking modes are fused. The 2026 pattern is SFT for hundreds to a few thousand steps to establish the format and a sensible starting policy, then RLVR to improve it, then a final SFT or distillation pass to consolidate. The stages of Chapter 14's figure repeat several times per release. https://arxiv.org/abs/2501.12948
-- **Instruction data has moved into pretraining.** FineInstructions (January 2026) synthesises instruction-answer pairs at pretraining scale, so that the base model already knows the format when post-training begins; mid-training mixes of 2025 models already did this at smaller scale (Chapter 13). The effect is that the base-to-instruct gap shrinks, and the SFT stage becomes shorter still. https://arxiv.org/abs/2601.22146
-- **On-policy distillation replaces off-policy SFT for the small-model case.** SFT on teacher outputs was the standard way to make a small model from a large one; Thinking Machines (October 2025) and the 2026 follow-ups (arXiv 2604.13016) report that a short off-policy SFT followed by on-policy distillation beats SFT alone at a fraction of the compute of RL. Chapter 20 implements it. https://thinkingmachines.ai/blog/on-policy-distillation/
+- **SFT is a short warm-start, not the main event.** DeepSeek-R1 used a few thousand cold-start examples before RL; Qwen3's report describes its SFT stages as preparation for RL and as the place where thinking and non-thinking modes are fused. The 2026 pattern is SFT for hundreds to a few thousand steps to establish the format and a sensible starting policy, then RLVR to improve it, then a final SFT or distillation pass to consolidate. https://arxiv.org/abs/2501.12948
+- **Instruction data has moved into pretraining.** FineInstructions (January 2026) synthesises instruction-answer pairs at pretraining scale, so that the base model already knows the format when post-training begins; mid-training mixes of 2025 models already did this at smaller scale (Chapter 13). The base-to-instruct gap shrinks, and the SFT stage becomes shorter still. https://arxiv.org/abs/2601.22146
+- **On-policy distillation replaces off-policy SFT for the small-model case.** Thinking Machines (October 2025) and 2026 follow-ups (arXiv 2604.13016) report that a short off-policy SFT followed by on-policy distillation beats SFT alone at a fraction of the compute of RL. Chapter 20 implements it, starting from the shared student. https://thinkingmachines.ai/blog/on-policy-distillation/
 
-What is open: how much SFT data is "enough" once instruction data is in pretraining (the LIMA result of 1,000 examples was for a 65B model; small models need more), and whether SFT on chain-of-thought helps or hurts the RL that follows (R1-Zero says it is not needed; every shipped model still uses it).
+What is open: how much SFT data is "enough" once instruction data is in pretraining (LIMA's 1,000 examples were for a 65B model; the table above shows a small model needs more distinct examples to generalise), and whether SFT on chain-of-thought helps or hurts the RL that follows (R1-Zero says it is not needed; every shipped model still uses it).
 
-🎛️ **Interactive.** This chapter shares Chapter 14's `interactive/14_posttraining_map.html`. Click the SFT stage and read the "what goes wrong" entry, then step the `17 × 24` trace: the SFT answer is well-formatted and ends `340 + 68 = 418`, a slip imitated confidently, which is the "format without capability" failure of this chapter in one line.
+🎛️ **Interactive.** This chapter shares Chapter 14's `interactive/14_posttraining_map.html`. Click the SFT stage and read the "what goes wrong" entry, then step the `17 × 24` trace: the SFT answer is well-formatted and ends `340 + 68 = 418`, a slip imitated confidently, which is "format without capability" in one line.
 
 ## Try it yourself ✍️
 
-1. **Epochs.** Run the full fine-tune with `SFTConfig(epochs=1)`, `2` and `4` instead of `steps`, keeping everything else fixed. Plot validation loss and accuracy against epoch. Where does validation loss start rising, and does accuracy follow?
-2. **Learning rate sweep.** Try `lr` in `{3e-5, 1e-4, 3e-4, 1e-3, 3e-3}` for 200 steps each on nano. Which is best, and what happens at `3e-3`? Compare with the "pretraining LR / 10" rule.
-3. **Packing.** Write `pack_sft_dataset(data, T)` that concatenates `(ids, mask)` pairs into windows of length `T` (dropping the `<|bos|>` of all but the first, keeping the masks aligned) and a `packed_batches` generator, then train with it. How many examples fit in one 256-token window, and how much faster is a step?
-4. **Replay.** Add 15% of pretraining text to the SFT set: take windows from `get_tokens()`, give them an all-ones mask, and mix them into `data`. Re-measure Storyland perplexity after SFT. How much of the forgetting is undone, and what happened to task accuracy?
-5. **Rank.** Train LoRA at ranks 1, 2, 4, 8, 32. Plot accuracy and Storyland perplexity against rank. Where does the accuracy curve flatten, and does perplexity get worse with rank?
-6. **Which layers?** Apply LoRA to attention only (`targets=("q_proj", "v_proj")`) and to the MLP only. Which matters more for these tasks?
-7. **Unknown facts.** Add a fifth task whose answers the base model cannot know (for example `"What is the secret number for kite?"` → a random 3-digit number per word). Fine-tune and evaluate it and the four original tasks. Does the new task get learned, and what happens to accuracy on the others?
+1. **How many labels?** Re-run section 4's digit format with 300, 1,000 and 3,000 labelled sums (`N_LABELS`), and report accuracy on the *training* sums next to held-out accuracy. Where does the gap between them close? Compare with the table above.
+2. **Learning-rate sweep.** Try `lr` in `{1e-4, 3e-4, 1e-3, 3e-3}` for the digit run. Which is best on held-out sums, and what happens at `3e-3`? Compare with the "pretraining LR / 10" rule.
+3. **Packing.** Write `pack_sft_dataset(data, T)` that concatenates `(ids, mask)` pairs into windows of length `T` (dropping the `<|bos|>` of all but the first, keeping the masks aligned) and a `packed_batches` generator, then train with it. How many addition examples fit in one 128-token window, and how much faster is a step?
+4. **Replay weight.** Sweep `replay_weight` over `{0, 0.1, 0.25, 0.5, 1.0}`. Plot Storyland perplexity and held-out accuracy against it. What is the smallest weight that keeps perplexity within 10% of the base?
+5. **Rank.** Train LoRA at ranks 1, 8, 32 and 96 (96 = full rank for nano's `q_proj`) on the digit task, and at learning rates 1e-3 and 1e-2. Does any setting learn held-out sums within 1,200 steps? What happens to perplexity as rank grows?
+6. **The system prompt.** Re-run section 4 with `SFTConfig(system=None)` (and `eval_tasks(..., system=None)`). In the course's probe of exactly this (100 held-out sums) digits reached 0.85 and reversed 0.47 at step 1,200, the opposite order to the lab. What does that tell you about drawing conclusions from one seed and one setting, and which conclusion survives both?
+7. **Unknown facts.** Add a task whose answers the base model cannot know (for example `"What is the secret number for kite?"` → a random 3-digit number per word, spelled). Fine-tune on half the words and evaluate on the other half. What does the model answer for an unseen word, and how confidently?
 
 ## Check yourself ✅
 
@@ -284,43 +301,43 @@ What is open: how much SFT data is "enough" once instruction data is in pretrain
 $\mathcal{L} = \sum_t m_t\,(-\log p_\theta(y_t \mid x_{\le t})) / \sum_t m_t$, with $m_t = 1$ only at assistant targets. Dividing by the number of trained tokens makes the loss "nats per trained token", the same unit as pretraining loss, so its scale does not depend on how long the prompts are.
 </details>
 
-<details><summary>2. Why is the closing <code>&lt;|end|&gt;</code> of the assistant turn trainable, and what does a model trained without it do?</summary>
+<details><summary>2. The same 9,000 labelled sums, written <code>23 + 45 = 68</code>, give 7% on held-out sums; written <code>2 3 + 4 5 = 6 8</code>, 25%. Why?</summary>
 
-The model must learn to produce the stop token itself; nothing else tells it the answer is finished. Without it, the model produces a correct answer and keeps generating until the token limit, which is what the base model does in the lab.
+With the plain spelling almost every number below 199 is one token, so a sum is a relation between three unrelated symbols and the only strategy is to memorise each fact; a held-out pair was never seen. With one digit per token the columns are visible, and the same column-and-carry rule produces every answer, so a model that learns the rule answers sums it never saw. SFT can only imitate regularities the tokenization exposes.
 </details>
 
-<details><summary>3. LoRA rank 8 on a 192 × 192 layer trains how many parameters, and why does the wrapped layer compute exactly the base layer's output at step 0?</summary>
+<details><summary>3. Why does writing the answer digits in reverse order make addition easier to learn?</summary>
 
-8 × 192 + 192 × 8 = 3,072 (8.3% of the 36,864 in W). `B` is initialised to zero, so the detour `(B A x) · α/r` is zero until training moves `B`.
+In normal order the first answer digit (the tens) depends on the carry from the units column, which the model has not written yet, so it must compute that column internally first. Reversed, the units digit comes first and each later digit depends only on digits already in the context plus the carry from the digit just written: every step is local.
 </details>
 
-<details><summary>4. Name one thing SFT reliably teaches and one it does not, with the evidence from the lab.</summary>
+<details><summary>4. A model fits its 500 training sums perfectly and scores 48% on held-out sums. A colleague proposes 1,500 more SFT steps on the same labels. What do you expect, and what would you do instead?</summary>
 
-It teaches the format and shallow procedures: the copy tasks `upper` and `reverse` reach high accuracy from a few thousand examples. It does not add knowledge or robust reasoning, and it costs: Storyland perplexity rises after SFT (catastrophic forgetting), and `add` lags the copy tasks because two-digit arithmetic is a skill the base only partly has.
+Held-out accuracy falls (the course measured 48% to 36.5%): more steps on the same labels is more memorisation. Get more distinct labels (1,000 gave 94%), or switch to a method that does not need labels: RL with a verifier on unlabelled prompts (Chapter 19) or distillation from a stronger teacher (Chapter 20).
 </details>
 
-<details><summary>5. Your SFT learning rate is 2e-5 for a 7B model. A colleague says "TinyLM uses 1e-3, so raise it". What is wrong with the argument?</summary>
+<details><summary>5. What is catastrophic forgetting, how did the lab measure it, and what fixed it?</summary>
 
-The rule is relative to the model's pretraining LR and to its size: 2e-5 is already about a tenth of a 7B model's pretraining rate, and a large model in a good basin is knocked out of it by large steps. TinyLM is thousands of times smaller, was pretrained at 1e-3, and learns nothing usable in 300 steps at 3e-4 (the sweep recorded in `llm/sft.py`); its number does not transfer.
+The loss of pretrained ability when every weight moves toward a narrow fine-tuning task. The lab measured Storyland perplexity on held-out text: 2.89 before and 2,627 after 1,200 steps of addition SFT. Replay, adding 0.5 × the pretraining loss on a few random Storyland windows to every step, kept it at 2.76, for about 1.6× the wall-clock. LoRA forgot less than full fine-tuning (215) but learned nothing on the task.
 </details>
 
 ## Key takeaways
 
-- SFT is the pretraining loop on chat-formatted conversations with the prompt masked out of the loss and a smaller learning rate; `sft_train` differs from `train` in three lines.
-- The mask keeps only assistant tokens and their `<|end|>`; the loss is normalised by the number of trained tokens.
-- Data comes from humans, synthetic generation, distillation from a stronger model, or rejection sampling from the model itself; filter and dedup it first (Chapter 16).
-- Small LR (≈ pretraining/10 for large models), no weight decay, 1–3 epochs, packing for throughput.
-- LoRA trains a rank-r detour around frozen weights, is a no-op at initialisation, merges back into a plain model, learns format as well as full FT and forgets less.
-- SFT teaches format, style and shallow procedures; it does not add knowledge or robust reasoning, and it forgets unless you replay.
+- SFT is the pretraining loop on chat-formatted conversations with the prompt masked out of the loss; the mask keeps assistant tokens and their `<|end|>`, and the loss is normalised by the number of trained tokens.
+- SFT teaches format and style within a few hundred steps; whether it teaches a *procedure* depends on whether the tokens expose it: plain numbers 7% vs one digit per token 25% vs reversed digits 81% on held-out sums, same labels and steps.
+- Judge SFT on held-out items: training-set accuracy and items drawn from a small pool (55 words) measure memorisation; more steps on the same labels can lower held-out accuracy.
+- Narrow SFT erases pretraining (perplexity 2.89 → 2,627); replaying pretraining text in every step prevents it (2.76) at about 1.6× the wall-clock.
+- LoRA trains a rank-r detour around frozen weights, is a no-op at initialisation and merges back into a plain model; it forgets less and, on a task that needs a new procedure, learns less (here: nothing).
+- Small LR for large models (≈ pretraining/10), no weight decay, 1–3 epochs, packing for throughput; TinyLM's numbers do not transfer.
 
 ## Going deeper
 
-- Ouyang, L. et al. InstructGPT (2022), section 3.2. The original SFT stage: 13k demonstrations, 16 epochs (!), LR chosen by validation. https://arxiv.org/abs/2203.02155
-- Zhou, C. et al. "LIMA: Less Is More for Alignment" (2023). 1,000 examples teach the format to a 65B base; the "superficial alignment hypothesis". https://arxiv.org/abs/2305.11206
-- Wang, Y. et al. "Self-Instruct" (2022) and Xu, C. et al. "WizardLM" (2023). Synthetic instruction generation. https://arxiv.org/abs/2212.10560 · https://arxiv.org/abs/2304.12244
+- Ouyang, L. et al. InstructGPT (2022), section 3.2. The original SFT stage: 13k demonstrations, 16 epochs, LR chosen by validation. https://arxiv.org/abs/2203.02155
+- Zhou, C. et al. "LIMA: Less Is More for Alignment" (2023). 1,000 examples teach the format to a 65B base. https://arxiv.org/abs/2305.11206
+- Lee, N. et al. "Teaching Arithmetic to Small Transformers" (2023). Reversed-digit output, data formatting and sample efficiency; the source of this chapter's section 4. https://arxiv.org/abs/2307.03381
+- Singh, A. K. and Strouse, D. J. "Tokenization counts: the impact of tokenization on arithmetic in frontier LLMs" (2024). https://arxiv.org/abs/2402.14903
 - Gudibande, A. et al. "The False Promise of Imitating Proprietary LLMs" (2023). Imitation copies style, not capability. https://arxiv.org/abs/2305.15717
-- Hu, E. et al. "LoRA: Low-Rank Adaptation of Large Language Models" (2021). https://arxiv.org/abs/2106.09685
-- Biderman, D. et al. "LoRA Learns Less and Forgets Less" (2024). The trade-off the lab's table shows. https://arxiv.org/abs/2405.09673
+- Hu, E. et al. "LoRA" (2021) and Biderman, D. et al. "LoRA Learns Less and Forgets Less" (2024). https://arxiv.org/abs/2106.09685 · https://arxiv.org/abs/2405.09673
 - Gekhman, Z. et al. "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?" (2024). https://arxiv.org/abs/2405.05904
 - 🆕 FineInstructions (January 2026). Instruction data at pretraining scale. https://arxiv.org/abs/2601.22146
 - 🆕 Karpathy, A. *nanochat* (October 2025). Its `chat_sft` stage is this chapter at 560M parameters; compare its LR and epoch choices with `SFTConfig`. https://github.com/karpathy/nanochat

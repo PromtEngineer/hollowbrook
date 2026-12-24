@@ -14,7 +14,9 @@ What you will see:
   5. re-mixing the surviving prompts to a target task mix (data.mix_sources);
   6. the labels written to runs/preferences.jsonl in the format interactive/16_labeling_tool.html
      exports, read back, and turned into PreferencePair objects again;
-  7. (if runs/sft_*.pt exists) on-policy pairs by rejection sampling from the SFT model.
+  7. on-policy pairs by rejection sampling on unlabelled addition prompts: from the base model (none),
+     from the shared 500-label SFT student (pipeline.get_add_sft, ~48% held-out) and, in --full, from
+     the stronger small teacher (~84%), to show where pairs come from and where they do not.
 """
 from _common import setup, check, banner, section, savefig, done, plt
 
@@ -26,8 +28,7 @@ from collections import Counter
 
 from llm.data import exact_dedup, minhash_dedup, mix_sources, shingles, jaccard, CurationReport
 from llm.evals import rule_based_judge, position_bias_check
-from llm.model import TinyLM
-from llm.pipeline import get_tokenizer, get_base_model, run_path
+from llm.pipeline import get_tokenizer, get_base_model, get_add_sft, run_path
 from llm.reward import PreferencePair, make_preference_pairs, make_preference_pairs_from_model, WRONG_STYLES
 from llm.tasks import make_examples
 
@@ -39,11 +40,12 @@ FLIP = 0.2                                    # the noisy annotator's flip rate
 
 # ------------------------------------------------------------ 1. a preference set
 section(f"1. synthetic preference pairs from {N_PROMPTS} prompts (reward.make_preference_pairs)")
-examples = make_examples(N_PROMPTS, seed=args.seed, tasks=TASKS)
+examples = make_examples(N_PROMPTS, seed=args.seed, tasks=TASKS, split="train")   # training data: never a test-split sum
 pairs = make_preference_pairs(examples, n_wrong_styles=2, seed=args.seed)
 print(f"{len(examples)} prompts -> {len(pairs)} pairs (2 failure styles per prompt)")
 print("failure styles:", dict(Counter(p.meta["style"] for p in pairs)))
-for p in pairs[:5]:
+shown = [p for p in pairs if p.meta["task"] == "add"][:3] + [p for p in pairs if p.meta["task"] != "add"][:2]
+for p in shown:
     print(f"  [{p.meta['task']:<7}|{p.meta['style']:<10}] {p.prompt_messages[-1]['content']!r}")
     print(f"      chosen  : {p.chosen!r}\n      rejected: {p.rejected!r}")
 check(len(pairs) == 2 * len(examples), "one pair per (prompt, failure style)")
@@ -134,7 +136,7 @@ print(f"  example for first_wins: {ex}")
 
 # ------------------------------------------------------------ 4. dedup the prompts
 section("4. deduplicating instruction prompts: exact, then MinHash (llm.data)")
-pool = make_examples(N_PROMPTS * 4, seed=args.seed + 7, tasks=TASKS + ["story_qa"])
+pool = make_examples(N_PROMPTS * 4, seed=args.seed + 7, tasks=TASKS + ["story_qa"], split="train")
 docs = [{"text": ex.prompt, "source": ex.task, "planted": None} for ex in pool]
 rng.shuffle(docs)                                     # shuffle the originals; planted copies go AFTER them
 n_clean = len(docs)
@@ -229,26 +231,34 @@ print(f"mean seconds per item (simulated): {mean_s:.1f}  — in a real run, item
 # ------------------------------------------------------------ 7. on-policy pairs
 section("7. on-policy pairs by rejection sampling (reward.make_preference_pairs_from_model)")
 tok = get_tokenizer()
-sft_path = run_path("sft_nano.pt" if args.quick else "sft_small.pt")
-if os.path.exists(sft_path):
-    model, label = TinyLM.load(sft_path), os.path.relpath(sft_path)
-else:
-    model, _ = get_base_model(quick=args.quick, verbose=False)
-    label = "the BASE model (run labs/lab15_sft.py first to use the SFT checkpoint)"
-n_rs = 8 if args.quick else 40
-t0 = time.perf_counter()
-op_pairs, stats = make_preference_pairs_from_model(model, tok, make_examples(n_rs, seed=99, tasks=TASKS),
-                                                   n_samples=4, max_new_tokens=12, temperature=1.0, seed=args.seed)
-print(f"sampling 4 answers x {n_rs} prompts from {label}: {time.perf_counter() - t0:.1f}s")
-print(f"stats: {stats}")
-for p in op_pairs[:3]:
-    print(f"  {p.prompt_messages[-1]['content']!r}: chosen {p.chosen!r} | rejected {p.rejected!r}")
-if os.path.exists(sft_path):
-    check(stats["n_pairs"] > 0, "an SFT model that is sometimes right yields (right, wrong) pairs from its own samples")
-else:
-    check(stats["n_pairs"] == 0 or stats["sample_accuracy"] < 0.5,
-          "a base model is almost never right, so rejection sampling yields (almost) no pairs: on-policy data needs a policy that sometimes succeeds")
-print(f"prompts with all-correct samples: {stats['n_all_correct']}, all-wrong: {stats['n_all_wrong']} — neither kind produces a pair")
+n_rs = 100 if args.quick else 300
+rs_prompts = make_examples(n_rs, seed=99, tasks=["add"], split="train")   # unlabelled: only the verifier needs the answer
+policies = [("base model (nano)", lambda: get_base_model(quick=True, verbose=False)[0], 8),
+            ("SFT student (nano, 500 labels)", lambda: get_add_sft("student", verbose=False)[0], n_rs)]
+if args.full:
+    policies.append(("SFT teacher (small, 4,000 labels)", lambda: get_add_sft("teacher", verbose=False)[0], n_rs))
+rs_stats = {}
+for label, load, n in policies:
+    model = load()
+    t0 = time.perf_counter()
+    op_pairs, stats = make_preference_pairs_from_model(model, tok, rs_prompts[:n], n_samples=4, max_new_tokens=24,
+                                                       temperature=1.0, seed=args.seed)
+    rs_stats[label] = stats
+    print(f"{label}: 4 samples x {n} prompts in {time.perf_counter() - t0:.1f}s")
+    print(f"  stats: {stats}")
+    for p in op_pairs[:2]:
+        print(f"  {p.prompt_messages[-1]['content']!r}: chosen {p.chosen!r} | rejected {p.rejected!r}")
+base_s, stu_s = rs_stats["base model (nano)"], rs_stats["SFT student (nano, 500 labels)"]
+check(base_s["n_pairs"] == 0, "a base model is never right, so rejection sampling yields no pairs: on-policy data needs a policy that sometimes succeeds")
+check(stu_s["n_pairs"] > 0, f"the student, right on {stu_s['sample_accuracy']:.0%} of samples, yields pairs ({stu_s['n_pairs']}/{n_rs} prompts)")
+check(stu_s["n_all_correct"] + stu_s["n_all_wrong"] > stu_s["n_pairs"],
+      "...but most prompts are all-right or all-wrong: per-prompt accuracy is bimodal, so most prompts give no pair")
+if args.full:
+    tea_s = rs_stats["SFT teacher (small, 4,000 labels)"]
+    check(tea_s["n_pairs"] > stu_s["n_pairs"],
+          f"the teacher is undecided on more prompts and yields more pairs ({tea_s['n_pairs']} vs {stu_s['n_pairs']}): "
+          f"pairs come from per-prompt uncertainty, not from average accuracy")
+print("prompts where all samples agree (all correct or all wrong) produce no pair")
 
 # ------------------------------------------------------------ figure
 fig, axes = plt().subplots(1, 2, figsize=(11, 3.8))

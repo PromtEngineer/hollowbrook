@@ -12,3 +12,4 @@
 - **length bias** — a judge's preference for the longer answer, independent of correctness (Ch. 23)
 - **self-preference** — a model judge's preference for answers in its own style (Ch. 23)
 - **eval-driven development** — write and freeze the eval before training, decontaminate against it, run every checkpoint through it, change one thing at a time, read the failures (Ch. 23)
+- **split by hash** — deciding train or test membership from a hash of the item itself (for sums, `tasks.in_test_split(a, b)` on the operand pair), so every training set can be generated without test items and any leak can be counted exactly (Ch. 23)

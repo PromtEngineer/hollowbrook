@@ -16,12 +16,13 @@ story_qa   "<story>\nWhat color is Mia's kite?"    -> "red"
 
 Why arithmetic is written digit by digit
 ----------------------------------------
-The course tokenizer (Chapter 2) turns every number from 0 to 198 into ONE token, so
-"23 + 45 = 68" is three opaque symbols and addition becomes a 10,000-entry lookup table that
-a small model can only memorise. Writing one digit per token ("2 3 + 4 5 = 6 8") exposes
-the column structure, and the same model learns a procedure that works on sums it has
-never seen. Chapter 15 measures the difference (about 8% versus 40%+ held-out accuracy at
-equal training). Frontier tokenizers make the same choice: several split numbers into
+The course tokenizer (Chapter 2) turns almost every number from 0 to 198 (190 of the
+199) into ONE token, so in "23 + 45 = 68" each number is one opaque symbol and addition
+becomes a 10,000-entry lookup table that a small model can only memorise. Writing one
+digit per token ("2 3 + 4 5 = 6 8") exposes the column structure, and the same model
+learns a procedure that works on sums it has never seen. Lab 15 measures the difference
+(7% versus 25% held-out accuracy at equal training, 81% with the answer's digits
+reversed). Frontier tokenizers make the same choice: several split numbers into
 single digits for exactly this reason.
 
 Train/test split

@@ -22,3 +22,5 @@
 - **parallel thinking** — producing several reasoning paths in one inference pass and merging them, reported to beat one long chain at equal token budget (Ch. 19)
 - **pass@N** — the fraction of prompts for which at least one of N samples is correct; an upper bound on best-of-N selection and the standard probe for whether RL added capability or only sharpened (Ch. 19)
 - **adaptive rollout** — a 2026 budget-aware form of dynamic sampling that allocates more samples to prompts whose groups are informative and fewer to saturated ones (Ch. 19)
+- **sharpening** — what RL does when it moves probability onto answers the model could already sample: pass@1 rises while pass@N at large N stays roughly flat (Ch. 19)
+- **expansion** — RL making prompts solvable that the model could not solve before at any sample budget; shows up as a rise in pass@N at large N (Ch. 19)

@@ -12,3 +12,6 @@
 - **rollout-as-a-service** — an infrastructure pattern in which a separate service provisions, resets and tears down environments for the trainer over the network (Ch. 21)
 - **train with the prompt you serve with** — the rule that an agent policy must be fine-tuned under the exact system prompt (instruction plus tool listing) the harness sends at serving time; a mismatch between the two silently degrades tool use (Ch. 21)
 - **training–serving skew** — any difference between the inputs a model was trained on and the inputs it receives in deployment, of which the system-prompt mismatch is the agent-specific case (Ch. 21)
+- **coverage (training data)** — whether the training examples contain the inputs a model will meet when served; tool-use traces with operands 0–40 gave 0% on held-out sums with operands 41–99 (Ch. 21)
+- **shortcut** — a rule that fits every training example but is not the intended one, such as "write a familiar operand" instead of "copy the operand from the question" (Ch. 21)
+- **lying calculator** — a counterfactual probe: a tool that returns a deliberately wrong result, so the model's answer shows whether it reads the tool or computes the answer itself (Ch. 21)

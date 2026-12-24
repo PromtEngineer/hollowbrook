@@ -57,10 +57,10 @@ class SFTConfig:
     replay_weight: float = 0.0        # > 0: also train on pretraining text (pass replay_tokens) to limit forgetting
     replay_batch_size: int = 8        # pretraining windows per step when replaying
     replay_seq_len: int = 128
-    # Why these numbers: on the nano base model with 2000 examples of upper/reverse/add,
-    # 300 steps at lr 1e-3 only learns the *format* (all-caps words, "a + b = c"), while
-    # 800 steps reaches 100% on upper and reverse (add stays at 0 — carrying is too hard
-    # for nano). Halving lr to 3e-4 learns nothing usable in 300 steps. Lab 15 measures this.
+    # Why these numbers: every Part III SFT run uses lr 1e-3 with replay_weight 0.5. On nano
+    # with 500 digit-format sums, 2,000 steps reaches 48% on held-out sums
+    # (pipeline.get_add_sft("student")); 3,500 steps overfits to 36.5%. Without replay,
+    # Storyland perplexity explodes (2.9 -> 700+). Lab 15 measures formats, replay and LoRA.
 
 
 @dataclass

@@ -7,7 +7,7 @@
 <text x="120" y="62" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">pre-token 1: &quot;kites&quot;</text>
 <text x="330" y="62" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">pre-token 2: &quot; kite&quot;  (␣ = space)</text>
 <text x="560" y="62" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">adjacent-pair counts</text>
-<text x="700" y="62" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">action</text>
+<text x="714" y="62" font-size="11" fill="#64748b" font-weight="bold" text-anchor="start">action</text>
 <text x="20" y="100" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="start">0</text>
 <text x="40" y="100" font-size="10" fill="#64748b" font-weight="normal" text-anchor="start">bytes</text>
 <rect x="120" y="84" width="27" height="30" rx="5" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="1.5"/>
@@ -33,9 +33,9 @@
 <text x="560" y="94" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start" font-family="ui-monospace, monospace">(k i) : 2</text>
 <text x="560" y="107" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(i t) : 2</text>
 <text x="560" y="120" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(t e) : 2</text>
-<text x="638" y="94" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(e s) : 1</text>
-<text x="638" y="107" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ k) : 1</text>
-<text x="700" y="100" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (k,i) → id 256 = &#x27;ki&#x27;</text>
+<text x="636" y="94" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(e s) : 1</text>
+<text x="636" y="107" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ k) : 1</text>
+<text x="714" y="100" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (k,i) → id 256 = &#x27;ki&#x27;</text>
 <line x1="20" y1="134" x2="880" y2="134" stroke="#64748b" stroke-width="0.6" stroke-dasharray="3,3"/>
 <text x="20" y="168" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="start">1</text>
 <text x="40" y="168" font-size="10" fill="#64748b" font-weight="normal" text-anchor="start">after 1 merge</text>
@@ -58,8 +58,8 @@
 <text x="560" y="162" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start" font-family="ui-monospace, monospace">(ki t) : 2</text>
 <text x="560" y="175" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(t e) : 2</text>
 <text x="560" y="188" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(e s) : 1</text>
-<text x="638" y="162" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ ki) : 1</text>
-<text x="700" y="168" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (ki,t) → 257 = &#x27;kit&#x27;</text>
+<text x="636" y="162" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ ki) : 1</text>
+<text x="714" y="168" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (ki,t) → 257 = &#x27;kit&#x27;</text>
 <line x1="20" y1="202" x2="880" y2="202" stroke="#64748b" stroke-width="0.6" stroke-dasharray="3,3"/>
 <text x="20" y="236" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="start">2</text>
 <text x="40" y="236" font-size="10" fill="#64748b" font-weight="normal" text-anchor="start">after 2 merges</text>
@@ -78,7 +78,7 @@
 <text x="560" y="230" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start" font-family="ui-monospace, monospace">(kit e) : 2</text>
 <text x="560" y="243" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(e s) : 1</text>
 <text x="560" y="256" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ kit) : 1</text>
-<text x="700" y="236" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (kit,e) → 258 = &#x27;kite&#x27;</text>
+<text x="714" y="236" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">merge (kit,e) → 258 = &#x27;kite&#x27;</text>
 <line x1="20" y1="270" x2="880" y2="270" stroke="#64748b" stroke-width="0.6" stroke-dasharray="3,3"/>
 <text x="20" y="304" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="start">3</text>
 <text x="40" y="304" font-size="10" fill="#64748b" font-weight="normal" text-anchor="start">after 3 merges</text>
@@ -92,7 +92,7 @@
 <text x="388.0" y="308" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="middle" font-family="ui-monospace, monospace">kite</text>
 <text x="560" y="298" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start" font-family="ui-monospace, monospace">(kite s) : 1</text>
 <text x="560" y="311" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ kite) : 1</text>
-<text x="700" y="304" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">tie: earliest pair wins → &#x27;kites&#x27;</text>
+<text x="714" y="304" font-size="11" fill="#dc2626" font-weight="bold" text-anchor="start">tie: earliest pair wins → &#x27;kites&#x27;</text>
 <line x1="20" y1="338" x2="880" y2="338" stroke="#64748b" stroke-width="0.6" stroke-dasharray="3,3"/>
 <text x="20" y="372" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="start">4</text>
 <text x="40" y="372" font-size="10" fill="#64748b" font-weight="normal" text-anchor="start">after 4 merges</text>
@@ -103,7 +103,7 @@
 <rect x="361" y="356" width="54" height="30" rx="5" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-width="1.5"/>
 <text x="388.0" y="376" font-size="13" fill="#0f172a" font-weight="bold" text-anchor="middle" font-family="ui-monospace, monospace">kite</text>
 <text x="560" y="366" font-size="11" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">(␣ kite) : 1</text>
-<text x="700" y="372" font-size="11" fill="#64748b" font-weight="normal" text-anchor="start">stop: vocab full or no pairs left</text>
+<text x="714" y="372" font-size="11" fill="#64748b" font-weight="normal" text-anchor="start">stop: vocab full or no pairs left</text>
 <line x1="20" y1="406" x2="880" y2="406" stroke="#64748b" stroke-width="0.6" stroke-dasharray="3,3"/>
 <text x="20" y="426" font-size="12" fill="#0f172a" font-weight="bold" text-anchor="start">Result: &#x27;kites kite&#x27; is now 3 tokens  [259, 32, 258]  =  &#x27;kites&#x27; | &#x27; &#x27; | &#x27;kite&#x27;.   The learned merge list IS the tokenizer:</text>
 <text x="20" y="446" font-size="12" fill="#0f172a" font-weight="normal" text-anchor="start" font-family="ui-monospace, monospace">merges = {(107,105): 256, (256,116): 257, (257,101): 258, (258,115): 259}</text>

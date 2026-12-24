@@ -11,3 +11,7 @@
 - **replay** — mixing a slice of pretraining or previous-stage data into the fine-tuning set to limit forgetting (Ch. 15)
 - **cold start** — a short SFT stage on a small set of well-formatted examples, run before RL so that the policy starts in a readable format (Ch. 15)
 - **bootstrap confidence interval** — an interval for a measured accuracy obtained by resampling the evaluated items with replacement many times and reading off the spread of the resampled means; `EvalResult.table()` prints a 95% one (Ch. 15)
+- **plain format** — arithmetic written with whole numbers ("23 + 45 = 68"); with the course tokenizer almost every number below 199 is one token, so a sum is three unrelated symbols and can only be memorised (Ch. 15)
+- **digit format** — arithmetic spelled one digit per token ("2 3 + 4 5 = 6 8"), the format `tasks.make_examples` uses; the columns become visible, so a model can learn a procedure that works on unseen sums (Ch. 15)
+- **reversed format** — the digit format with the answer written units-first ("2 3 + 4 5 = 8 6"), so each output digit depends only on digits already in the context plus a carry; learns fastest (Lee et al., 2023) (Ch. 15)
+- **pass@k** — the fraction of problems for which at least one of k sampled answers is correct; the gap between pass@k and greedy accuracy is what RL can sharpen (Ch. 15)

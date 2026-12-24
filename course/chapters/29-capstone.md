@@ -2,12 +2,12 @@
 
 **Part IV · ~3 hours · Prerequisites: every chapter; at minimum 2, 8, 10, 13, 15, 17, 19, 20, 23, 24, 27**
 
-> 🎯 Goal: Run the whole pipeline in one sitting and know exactly what changes at scale.
+> 🎯 Goal: Run the whole pipeline in one sitting, see every stage do its job on questions it never trained on, and know exactly what changes at scale.
 > 🧪 Lab: `labs/lab29_capstone.py` · 🎛️ Interactive: none for this chapter (open `interactive/00_pipeline_map.html` again and tick the stages off)
 
 ## Why this matters
 
-The outline promised that you would take a language model through every stage a frontier model goes through in 2026, on a laptop, with code you can read in full. This chapter cashes that promise in one script: `lab29_capstone.py` starts from raw documents and ends with a model calling a calculator tool inside the harness of Chapter 27, running curation, tokenization, pretraining, mid-training, SFT, DPO, GRPO, on-policy distillation and an evaluation of every checkpoint on the same questions in between. The **capstone** is not a new technique; it is the discipline of running the old ones in one line and reading one table at the end. The second half of the chapter is the map you need next: what a $100 run does differently, what changes at 1B, 10B and 100B+, how to keep up, and what you can now do.
+The outline promised that you would take a language model through every stage a frontier model goes through in 2026, on a laptop, with code you can read in full. This chapter cashes that promise in one script: `lab29_capstone.py` starts from raw documents and ends with a model that calls a calculator inside the harness of Chapter 27, with curation, tokenization, pretraining, mid-training, SFT, GRPO, on-policy distillation and an evaluation of every checkpoint in between. The questions are 200 **held-out sums**, written digit by digit (`What is 1 0 + 4 6?`) and drawn from the test split that no stage ever trains on, so a gain is a learned procedure, not a memorised sum. On them the stages do measurably different jobs: SFT takes the nano model from 1 % to 48 % without costing its Storyland fluency, GRPO lifts that to 63.5 % with no new labels, on-policy distillation from a larger teacher lifts it to 57.5 %, and a tool-SFT'd small model answers 50 of 60 held-out additions correctly by calling the calculator and copying what it returns. The **capstone** is not a new technique but the discipline of running the old ones in one command and reading one table. The second half of the chapter maps what changes at $100, 1B, 10B and 100B+, and how to keep up.
 
 ## The idea in pictures 📐
 
@@ -17,103 +17,114 @@ The pipeline is the one from Chapter 0, now with a filename at every arrow:
 flowchart LR
     R["raw docs<br/>make_corpus + add_noise"] --> C["curate()<br/>CurationReport"]
     C --> T["BPETokenizer<br/>runs/tokenizer.json"]
-    T --> B["pretrain / load<br/>base_{nano,small}.pt"]
-    B --> M["anneal on math mix<br/>capstone_mid_*.pt"]
-    M --> S["sft_train<br/>sft_*.pt"]
-    S --> D["pairs + dpo_train<br/>capstone_dpo_*.pt"]
-    D --> G["grpo_train on add<br/>grpo_*.pt"]
-    G --> O["opd_train → student<br/>capstone_opd_*.pt"]
-    G --> A["tool-SFT → TinyLMBackend agent<br/>capstone_tool_*.pt"]
-    B & M & S & D & G & O --> E["eval_tasks + perplexity<br/>runs/capstone_report.md"]
+    T --> B["pretrain / load<br/>base_nano.pt"]
+    T --> BS["pretrain / load<br/>base_small.pt"]
+    B -. side branch .-> M["anneal on math mix<br/>capstone_mid_*.pt"]
+    B --> S["get_add_sft('student')<br/>sft_add_student.pt"]
+    BS --> TE["get_add_sft('teacher')<br/>sft_add_teacher.pt"]
+    S --> G["grpo_train<br/>capstone_grpo_*.pt"]
+    S --> O["opd_train<br/>capstone_opd_*.pt"]
+    TE -- teacher --> O
+    S -. full mode only .-> D["pairs + dpo_train<br/>capstone_dpo_full.pt"]
+    BS --> A["tool-SFT → TinyLMBackend agent<br/>capstone_tool_*.pt"]
+    B & M & S & D & G & O & TE --> E["eval on 200 held-out sums<br/>runs/capstone_report_*.md"]
 ```
 
-Read it as: every stage consumes the previous checkpoint and writes its own; the evaluation reads all of them. Two rules make the script re-runnable. **Checkpoint reuse**: each stage first looks for a checkpoint in `runs/` (its own `capstone_*` file or the one the chapter's lab produced, such as `sft_nano.pt` or `grpo_small.pt`) and trains only if none exists, so a second run takes seconds, and a crash in stage 7 does not cost you stages 0–6. A lineage rule: every `capstone_*` file records which checkpoint it was trained from (`extra["parent"]`), and it is reused only if that parent is the checkpoint the current run is actually using upstream; otherwise it is retrained, so the chain stays a chain even when an earlier lab's checkpoint appears in `runs/` between two runs.
+Read it as: every stage consumes a checkpoint and writes its own; the evaluation reads all of them. The arithmetic line runs on the nano model: the course's shared SFT student (Chapter 20's word for the model being distilled into; 500 labelled sums, built once by `pipeline.get_add_sft` and cached in `runs/`) is the starting point for both GRPO and on-policy distillation, so the two can be compared from the same start. The small model plays two roles: the teacher for distillation (4,000 labelled sums), and the agent, because a tool-use trace is about 190 tokens and nano's context holds only 128. Mid-training and DPO are drawn dotted because nothing downstream builds on them here; they are measured and reported, not chained.
 
-The second figure is the **scale-up map**: a table with one column per scale (TinyLM, nanochat's $100 run, 1B, 10B, 100B+) and one row per pipeline stage, showing what stops being simple in that stage as you move right. It is discussed in its own section below.
+Two rules make the script re-runnable. **Checkpoint reuse**: every stage first looks in `runs/` and trains only what is missing, so a second run takes seconds and a crash in stage 9 does not cost you stages 0–8. The **lineage rule**: every `capstone_*` checkpoint records which checkpoint it was trained from (`extra["parent"]`, its file name plus modification time), and it is reused only if that parent is the one the current run is actually using upstream. If `sft_add_student.pt` is rebuilt, every capstone checkpoint trained from the old one is retrained, so a row of the table never describes a model descended from a different start. By default the capstone trains its own GRPO, OPD and tool-SFT checkpoints so its table is reproducible; `--reuse-labs` takes the earlier labs' versions instead when their recorded parent matches.
+
+The second figure is the **scale-up map**: one column per scale (TinyLM, nanochat's $100 run, 1B, 10B, 100B+), one row per pipeline stage, showing what stops being simple as you move right; its own section below walks through it.
 
 ![The scale-up map: what changes from TinyLM to a frontier run](../figures/29_scale_map.svg)
 
 ## The idea in code
 
-There is no new library code in this chapter. The script is about 430 lines of calls into functions you have already read, and the pattern for every stage is the same. Here it is with the lab's `existing()` helper reduced to its core (the lab's version also checks the recorded parent):
+There is no new library code in this chapter. The script is about 480 lines of calls into functions you have already read, and every trained stage follows one pattern: reuse a checkpoint whose recorded parent matches, or train one and record its parent:
 
 ```python
-import os
-from llm.model import TinyLM
-from llm.pipeline import TOKENIZER_PATH, get_tokenizer, run_path
-from llm.sft import SFTConfig, make_sft_examples, sft_train
+import os, torch
+from llm.pipeline import get_add_sft, run_path
 
-def existing(*names, d_model):                       # the first checkpoint in runs/ that exists and has the right width
-    for n in names:
-        p = run_path(n)
-        if os.path.exists(p) and TinyLM.load(p).cfg.d_model == d_model:
-            return p
-    return None
+def stamp(path):                       # a checkpoint's identity: file name + modification time
+    return f"{os.path.basename(path)}@{int(os.path.getmtime(path))}"
 
-tok = get_tokenizer()
-paths = {"mid": run_path("capstone_mid_nano.pt")}                                   # the previous stage's checkpoint
-p = existing("sft_nano.pt", "capstone_sft_nano.pt", d_model=96)                    # reuse if one exists ...
-if p is None:                                                                       # ... else train from the previous stage
-    model = TinyLM.load(paths["mid"])
-    sft_train(model, tok, make_sft_examples(800, seed=1), SFTConfig(steps=120, lr=3e-4), verbose=False)
-    p = run_path("capstone_sft_nano.pt")
-    model.save(p, TOKENIZER_PATH, extra={"stage": "sft", "parent": paths["mid"]})      # records its parent
-paths["sft"] = p
-print(os.path.basename(p))                          # sft_nano.pt (Lab 15's checkpoint, reused) or capstone_sft_nano.pt
+def existing(name, parent):            # reuse our own checkpoint only if it was trained from `parent`
+    p = run_path(name)
+    if not os.path.exists(p):
+        return None
+    extra = torch.load(p, map_location="cpu").get("extra", {})
+    return p if extra.get("parent") == stamp(parent) else None
+
+student, tok = get_add_sft("student")  # the shared SFT checkpoint: loaded from runs/, trained only if missing
+p = existing("capstone_grpo_quick.pt", run_path("sft_add_student.pt"))
+print(os.path.basename(p) if p else "no reusable GRPO checkpoint: the lab trains one")
+# capstone_grpo_quick.pt          (after one run of the lab; before it, the second message)
 ```
 
-The lab wraps each such block in a `Stage` context manager that times it and records a one-line note for the report. `existing()` checks the candidate's width (`cfg.d_model`), so a nano checkpoint is never reused in a `--full` run. The evaluation (Chapter 23) is the same call for every checkpoint: greedy decoding, `tasks.verify` as grader, plus perplexity on held-out Storyland:
+When the lab trains a stage it saves with `model.save(path, TOKENIZER_PATH, extra={"stage": "grpo", "parent": stamp(parent)})`, which is what `existing` reads back. The evaluation (Chapter 23) is one call per checkpoint: greedy decoding on the 200 held-out sums with `max_new_tokens=24` (a three-digit answer spelled digit by digit, with the restated question, is about 16 tokens), `tasks.verify` as the grader, and perplexity on held-out Storyland text to see what each stage did to the model's general fluency:
 
 ```python
-from llm.evals import eval_tasks, perplexity
-from llm.pipeline import get_tokens
 from llm import tasks
-_, val_tokens = get_tokens(tok)                                            # held-out Storyland
-held_all = tasks.make_examples(40, seed=2024)                              # seven task types
-held_add = tasks.make_examples(24, seed=2025, tasks=["add"], max_value=9)  # what GRPO trained on
-paths["base"] = run_path("base_nano.pt")                                   # the lab has all six stages here
-for name in ("base", "sft"):
-    m = TinyLM.load(paths[name])
-    r_all, r_add = eval_tasks(m, tok, held_all, max_new_tokens=16), eval_tasks(m, tok, held_add, max_new_tokens=16)
-    ppl = perplexity(m, val_tokens, batch_size=16, seq_len=128, n_batches=5)
-    print(f"{name}: acc(all) {r_all.accuracy:.2f}  acc(add) {r_add.accuracy:.2f}  ppl {ppl:.2f}")
-# base: acc(all) 0.00  acc(add) 0.00  ppl 2.90
-# sft:  acc(all) 0.40  acc(add) 0.00  ppl 840.26
+from llm.evals import eval_tasks, perplexity
+from llm.pipeline import get_base_model, get_tokens
+
+test = tasks.make_examples(200, seed=2, tasks=["add"], split="test")    # no stage ever trains on these
+_, val_tokens = get_tokens(tok)                                          # held-out Storyland
+base, _ = get_base_model(quick=True)
+for name, m in (("base", base), ("sft", student)):
+    r = eval_tasks(m, tok, test, max_new_tokens=24)
+    ppl = perplexity(m, val_tokens, batch_size=16, seq_len=128, n_batches=10)
+    print(f"{name}: held-out {r.accuracy:.3f}  ppl {ppl:.2f}  {r.samples[0][0]!r} -> {r.samples[0][1]!r}")
+# base: held-out 0.010  ppl 2.91  'What is 1 0 + 4 6?' -> '+ 78 = 78'
+# sft: held-out 0.480  ppl 2.71  'What is 1 0 + 4 6?' -> '1 0 + 4 6 = 5 6'
 ```
 
-**Tool-SFT** is supervised fine-tuning on conversations that contain a tool call and a tool result, so that the model learns to emit the harness's format. The training conversations use *exactly* the system prompt that `TinyLMBackend` renders at inference (the prompt plus the tool schemas as JSON), because a format learned under one system prompt does not transfer to another:
+The base model continues the question as if it were a document; the SFT student answers it, at a *lower* Storyland perplexity than the base model's, because `get_add_sft` trains with replay (Chapter 15).
+
+**Tool-SFT** is supervised fine-tuning on conversations that contain a tool call and a tool result, so that the model learns to emit the harness's format. Two details decide whether it works. The training conversations use *exactly* the system text that `TinyLMBackend` renders at inference, because a format learned under one system prompt does not transfer to another. And the questions mix `+`, `-` and `*`:
 
 ```python
+import json, random
 from llm.agent import TinyLMBackend, Tool, ToolRegistry
 from llm.agent.tools import safe_eval
-SYS = "You are TinyLM. Use the calc tool for arithmetic, then answer."
+
 calc = Tool("calc", "Evaluate an arithmetic expression.",
             {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]},
             lambda expression: str(safe_eval(expression)))
 reg = ToolRegistry([calc])
-system_text = TinyLMBackend.to_chat_messages([], reg.schemas(), SYS)[0]["content"]     # compact tool listing, not JSON schemas
-conv = [{"role": "system", "content": system_text},
-        {"role": "user", "content": "What is 17 + 25?"},
-        {"role": "tool_call", "content": '{"name": "calc", "arguments": {"expression": "17 + 25"}}'},
-        {"role": "tool_result", "content": "42"},
-        {"role": "assistant", "content": "17 + 25 = 42"}]
+system_text = TinyLMBackend.to_chat_messages([], reg.schemas(), "Use the calc tool.")[0]["content"]
+
+def trace(x, y, op):                    # one training conversation; numbers stay plain: the tool does the arithmetic
+    expr = f"{x} {op} {y}"
+    return [{"role": "system", "content": system_text},
+            {"role": "user", "content": f"What is {expr}?"},
+            {"role": "tool_call", "content": json.dumps({"name": "calc", "arguments": {"expression": expr}})},
+            {"role": "tool_result", "content": str(safe_eval(expr))},
+            {"role": "assistant", "content": f"{expr} = {safe_eval(expr)}"}]
+
+rng = random.Random(3)
+convs = [trace(rng.randint(0, 99), rng.randint(0, 99), rng.choice("+-*")) for _ in range(600)]
+print(convs[0][1]["content"], "->", convs[0][3]["content"])
+# What is 30 * 75? -> 2250
 ```
 
-`sft_train` accepts such conversations directly (`sft_train(model, tok, convs, SFTConfig(steps=200, batch_size=4, lr=1e-3, warmup_steps=5, max_len=512))`), and `build_sft_example` masks everything except the `tool_call` and `assistant` turns, so the model is trained to produce the call and the final answer and never the tool's output. `TinyLMBackend` lists tools compactly by default (name, description, argument names) because a full JSON schema costs well over a hundred extra Storyland tokens per tool (123 for `calc`; Lab 27 measured about 170 per tool for the seven built-ins); a whole trace is 197 tokens, of which the tool-call turn is 51 (the JSON is spelled out nearly byte by byte), which is why the agent's `max_new_tokens` is 80 and the model's context is extended to 512 for this stage.
+`sft_train` accepts such conversations directly, and its mask trains only the `tool_call` and `assistant` turns, so the model learns to produce the call and the final answer, never the tool's output. Why the data's range matters is the capstone's most instructive result. If every trace is a small addition (say, of numbers up to 40), the model has never had to copy an operand above 40 into a call, and it learns a rule that fits every trace but is not the one intended: write a familiar-looking expression. Asked about 57 + 68, Chapter 21's 0–40 policy sends `calc("22 + 18")` and faithfully copies the wrong result. The traces here use operands up to 99 (and mix in `-` and `*`, whose answers the model cannot compute itself), so they cover what the agent will be asked. The general name is **shortcut learning**: a model learns the cheapest rule that predicts its training targets, and if the data allows a shortcut, the intended skill is never learned. The lab also skips any `(x, y)` pair in the held-out split, so the agent is graded on sums it never saw in a trace.
 
 ## Worked example 🧪
 
 ```bash
-python3 labs/lab29_capstone.py            # --quick: the nano model; about 5 minutes the first time, 30 s when everything is reused
-python3 labs/lab29_capstone.py --full     # the small model; about 25 minutes the first time
+python3 labs/lab29_capstone.py            # --quick: shortened GRPO / OPD / tool-SFT; about 4 minutes
+python3 labs/lab29_capstone.py --full     # the tuned defaults of Chapters 19-20, plus DPO; about 13 minutes
 python3 labs/lab29_capstone.py --fresh    # retrain every capstone_* checkpoint
+python3 labs/lab29_capstone.py --reuse-labs   # use Labs 19-21's checkpoints where their recorded lineage fits
 ```
 
-The timings below come from a 4-core machine with two PyTorch threads (`OMP_NUM_THREADS=2`) while other labs were running (load average 4–8); the script drops to one thread only when the load exceeds three times the core count. Because the earlier labs' checkpoints in `runs/` are what the capstone reuses, your table will differ from this one whenever those labs have been re-run. The lab prints two tables: the **stage table** (what each stage did, what it reused, how long it took) and the **checkpoint comparison table** (the same evaluation applied to every saved checkpoint, so stages can be compared rather than admired).
+Timings are from a 4-core CPU with the lab running alone. Both modes load the shared checkpoints (`base_nano.pt`, `base_small.pt`, `sft_add_student.pt`, `sft_add_teacher.pt`, `sft_add_nano1000.pt`); if one is missing, `get_add_sft` trains it first (about two minutes for a nano recipe, four and a half for the teacher). A second `--full` run with every checkpoint in place took about 100 s (101.5 s and 107.5 s in two runs), almost all of it the evaluations and the agent's 60 episodes. The lab prints two tables: the **stage table** (what each stage did, what it reused, how long it took) and the **checkpoint comparison table** (the same evaluation applied to every checkpoint, so stages can be compared rather than admired).
 
-### Quick mode (nano model)
+### The first five stages
 
-Quick mode is what you get after working through the course in order, because `runs/` then already holds Lab 15's `sft_nano.pt`, Lab 17's `lab17_dpo_nano.pt` and Lab 19's `grpo_nano.pt`. The curation report is Chapter 8's table on 1,500 clean documents plus planted noise:
+The curation report is Chapter 8's table; in quick mode, 1,500 clean documents plus planted noise:
 
 ```
 stage                           kept  dropped  planted problems caught
@@ -127,106 +138,131 @@ decontaminate                   1511        3  contaminated:3
    1,938 raw docs -> 1,511 curated
 ```
 
-Then the base model is loaded, mid-training runs for 40 steps the first time (`held-out MATH loss 1.770 -> 1.666`; reused afterwards), three stages report `reusing ...`, and the two stages no earlier lab produced in this form (OPD and tool-SFT) run for real the first time and are reused after that:
+The tokenizer stage prints the reason this course writes arithmetic digit by digit:
 
 ```
---- 7. on-policy distillation into a student (Chapter 20) ---
-opd step    0 | reverse KL 5.2856 | acc 0.00 | len   7.8 | 0.2s
-opd step    5 | reverse KL 5.5846 | acc 0.00 | len   8.4 | 1.2s
-   student = the SFT checkpoint (same size), teacher = grpo_nano.pt: reverse KL 5.286 -> 5.585
+   vocab 871 (9 specials), 4.04 bytes/token on the curated sample
+   a held-out sum: '10 + 46 = 56' is 7 tokens (one per number); '1 0 + 4 6 = 5 6' is 13 (one per digit, the format SFT trains on)
 ```
 
-A reverse KL of 5 nats per token says the SFT and GRPO models disagree violently about what to say next, and six OPD steps are too few to move it; the stage exists here to show the mechanics. On an empty `runs/` the script trains every stage itself (309 s the first time on a busy machine): SFT's masked loss fell from 9.61 to 3.38 in 120 steps at a validation accuracy of 0.04; DPO's held-out margin rose from 0.00 to +1.86 on synthetic pairs alone (the SFT model was wrong on all 24 sampled prompts, so no on-policy pairs); GRPO's reward stayed at 0.06–0.07 for 12 steps with `acc 0.00` throughout, because a group with no correct answer has nothing to learn from. A 300k-parameter model learns the *format* of an answer long before the answers.
-
-The table that the whole course was building towards, with each checkpoint's answer to `'What is 7 + 2?'`:
+The course tokenizer gives 190 of the 199 numbers from 0 to 198 their own token, so in the plain format addition is a 10,000-entry lookup table that a small model can only memorise; one digit per token exposes the columns and the carry (Lab 15: 7 % versus 25 % held-out after the same training). Then the two base models load (`base_nano.pt`: 295,584 non-embedding parameters, perplexity 2.91; `base_small.pt`: 2,361,792, perplexity 1.97), mid-training anneals a copy of the nano base on a 1:4 stories-to-math mix (`held-out MATH loss 1.771 -> 1.576` in 120 steps), and the SFT stage loads the shared checkpoints:
 
 ```
-| stage | checkpoint            | acc (all) | acc (add) | perplexity | eval s |   'What is 7 + 2?' ->
-|---|---|---:|---:|---:|---:|
-| base  | base_nano.pt          | 0.00 | 0.00 |    2.90 | 2 |   '+   78.'
-| mid   | capstone_mid_nano.pt  | 0.00 | 0.00 |    2.89 | 2 |   '+    + 18.'
-| sft   | sft_nano.pt           | 0.40 | 0.00 |  840.26 | 1 |   '3 + 63 = 87'
-| dpo   | lab17_dpo_nano.pt     | 0.00 | 0.21 | 2526.88 | 2 |   '7 + 2 = 8'
-| grpo  | grpo_nano.pt          | 0.00 | 0.17 |  982.33 | 2 |   '7 + 2 = 8'
-| opd   | capstone_opd_nano.pt  | 0.35 | 0.00 | 1705.34 | 1 |   '3 + 63 = 97'
+   reused sft_add_student.pt: nano model, 500 labelled sums, 2000 steps
+   reused sft_add_teacher.pt: small model, 4000 labelled sums, 1200 steps
 ```
 
-Base and mid continue the prompt as a Storyland document and answer nothing. SFT (Lab 15 trained it on `upper`, `reverse`, `add` and `count`) produces the shape of an answer and scores 0.40 on the mixed tasks, at a Storyland perplexity of 840 instead of 2.9. Lab 17's DPO and Lab 19's GRPO checkpoints were trained on addition alone: they copy the operands (`7 + 2 = ...`), get a fifth of the single-digit sums right, and score zero on everything else, at perplexities in the thousands on the text they were pretrained on. That is the alignment tax of Chapter 14 in its broadest sense, capability lost to post-training (here fluency lost to task-tuning), taken to its limit by a 300k-parameter model pushed hard on one task; a bigger model pays it in a much smaller coin. OPD moved the SFT model toward the GRPO teacher without changing either score. With 40 and 24 questions the 95 % intervals are about ±0.15 and ±0.2, so `sft` versus `opd` is a tie; the base-versus-rest gap and the addition scores of `dpo` and `grpo` are the real differences (Chapter 23).
+The student's 500 labels are deliberately few. The course's measurements (Chapters 15 and 19) put nano's held-out accuracy at 48 % after 2,000 steps on them, and *more* SFT on the same labels makes it worse (36.5 % after 3,500 steps): the model starts memorising its 500 sums. That plateau is where a pipeline has run out of labels and the later stages earn their place.
 
-The last stage is the agent:
-
-```
-[sft] 300 examples | 120 steps | batch 4 | 379,200 trainable params
-step     0 | loss 10.0813 | lr 2.00e-04 | grad_norm 33.61 | 1,854 tok/s
-step    60 | loss 0.9257 | lr 5.81e-04 | grad_norm 1.69 | 2,570 tok/s
-step   119 | loss 0.4089 | lr 1.00e-04 | grad_norm 0.85 | 2,641 tok/s
-   tool-SFT: 300 traces of 197 tokens, 120 steps, loss 10.081 -> 0.409
-   raw generation for 'What is 17 + 25?': '<|tool_call|>{"name": "calc", "arguments": {"expression": "26 + 30"}}<|end|>'
-   TinyLM transcript:
-      USER: What is 17 + 25?
-      ASSISTANT:
-        -> call calc({"expression": "26 + 30"})
-        <- result: 56
-      ASSISTANT: 37 + 30 = "
-      [done after 2 turns, 1 tool calls]
-   TinyLM called the tool and its final answer was wrong ('37 + 30 = "')
-✅ the agent loop terminates with a real model behind it
-✅ the scripted reference agent uses the tool and answers
-6/6 checks passed in 121.7s
-```
-
-120 steps of the ordinary SFT loop (warmup, cosine decay, a masked loss on the two assistant turns) are enough for the nano model to emit a well-formed tool call that the harness parses and executes. The operands are invented (`26 + 30` for `17 + 25`), the final answer ignores the `56` it was given and trails off into a quote mark. Sixty steps were not enough under the cosine schedule (loss 1.68, near-JSON with misspelled keys); the same sixty steps at a constant `1e-3` were, which is a reminder that a schedule halves the learning rate you thought you had. The whole quick run took two minutes with the machine shared the first time; with every checkpoint reused it takes about 30 s, whatever the load.
-
-### Full mode (small model)
+### Full mode: the stage table
 
 ```
 | stage | what happened | seconds |
 |---|---|---:|
-| 0. corpus and curation report (Chapter 8) | 7,743 raw -> 6,045 docs | 6.0 |
+| 0. corpus and curation report (Chapter 8) | 7,743 raw -> 6,045 docs | 2.9 |
 | 1. tokenizer (Chapter 2) | vocab 871, 4.04 bytes/token | 0.0 |
-| 2. base model: pretrain or load (Chapter 10) | reused base_small.pt, ppl 2.07 | 11.3 |
-| 3. mid-training anneal on a math-heavy mix (Chapter 13) | reused lab13_annealed.pt | 4.2 |
-| 4. supervised fine-tuning (Chapter 15) | reused sft_small.pt | 0.2 |
-| 5. preference pairs and DPO (Chapter 17) | reused lab17_dpo_small.pt | 0.2 |
-| 6. GRPO with a verifiable reward on addition (Chapter 19) | reused grpo_small.pt | 0.3 |
-| 7. on-policy distillation into a student (Chapter 20) | sft_nano.pt <- teacher, 16 steps, rKL 3.25 -> 2.73 | 26.7 |
-| 8. evaluate every checkpoint (Chapter 23) | 6 checkpoints × 90 questions | 108.0 |
-| 9. a TinyLM agent answers with a calculator tool (Chapters 21, 24) | tool-SFT 200 steps, loss 10.37 -> 0.06; TinyLM called the tool and its final answer was wrong ('17 + 25 = 41') | 239.6 |
-
-| stage | checkpoint | acc (all) | acc (add) | perplexity | eval s |   'What is 20 + 15?' ->
-|---|---|---:|---:|---:|---:|
-| base | base_small.pt         | 0.00 | 0.00 |   2.07 | 24 |   '.'
-| mid  | lab13_annealed.pt     | 0.00 | 0.00 |   2.10 | 18 |   '.'
-| sft  | sft_small.pt          | 0.48 | 0.20 | 183.38 | 24 |   '20 + 15 = 15'
-| dpo  | lab17_dpo_small.pt    | 0.00 | 0.67 |   8.74 | 27 |   '20 + 15 = 37'
-| grpo | grpo_small.pt         | 0.00 | 0.67 |   8.82 | 11 |   '20 + 15 = 37'
-| opd  | capstone_opd_small.pt | 0.32 | 0.00 | 669.21 |  4 |   '3 + 3 = 97'
-
-7/7 checks passed in 425.1s
+| 2. base models: pretrain or load (Chapter 10) | base_nano ppl 2.91, base_small ppl 1.97 | 1.1 |
+| 3. mid-training anneal on a math-heavy mix (Chapter 13) | 120 anneal steps on stories:math = 1:4, math loss 1.771 -> 1.576 | 7.1 |
+| 4. SFT on digit-by-digit sums with replay (Chapter 15) | reused sft_add_student.pt (nano, 500 labels) and sft_add_teacher.pt (small, 4,000 labels) | 0.1 |
+| 5. DPO on verifier-built pairs (Chapter 17) [--full only] | 354 pairs, 300 steps, final pair accuracy 0.88 | 54.3 |
+| 6. GRPO on unlabelled prompts with a verifier (Chapter 19) | 300 steps × 8 prompts × 16, reward 0.50 -> 0.63, 50% groups skipped | 148.9 |
+| 7. on-policy distillation from the small teacher (Chapter 20) | 400 steps × 16 prompts × 4, rKL 0.29 -> 0.09 | 281.5 |
+| 8. evaluate every checkpoint on the same held-out sums (Chapter 23) | 8 checkpoints × 200 held-out sums | 65.6 |
+| 9. a small-model agent calls a calculator and copies its result (Chapters 21, 24) | tool-SFT 1500 traces, 1000 steps, loss 12.62 -> 0.01; tool called 60/60, correct 50/60 | 222.4 |
 ```
 
-Seven minutes on a shared machine, because every stage the earlier labs had already produced in `--full` mode was reused; when the capstone trained SFT, DPO and GRPO itself (an earlier run) it took 837 s. The reused checkpoints tell a cleaner story than the ones this script trains in a few minutes. Lab 15's `sft_small.pt` scores 0.48 on the mixed tasks and 0.20 on addition at a Storyland perplexity of 183. Lab 17's DPO checkpoint, trained on addition alone, reaches 0.67 on addition and nothing on the other tasks at a perplexity of 8.7, and Lab 19's GRPO checkpoint keeps both numbers; on 30 questions 0.20 and 0.67 are distinguishable (intervals of about ±0.15 that do not overlap), and 0.67 and 0.67 are not. The OPD student is the nano SFT model of Lab 15 distilled from the small GRPO teacher; 16 steps lower the reverse KL from 3.25 to 2.73 without changing its scores, and its 0.32 on the mixed tasks comes from Lab 15, not from distillation.
+GRPO's per-step reward jumps around (`reward 0.233 | acc 0.13 | ... | skipped 0.88` at step 100, `0.842` at step 200), because each step sees only 8 prompts; the mean over the first and last 30 steps (0.50 → 0.63) is the trend. Half of all groups were skipped: all 16 samples were right, or all were wrong, so the group-relative advantage was zero and the group carried no signal (Chapter 19).
 
-Two experiments behind this table are worth knowing, because you will meet both on your own checkpoints. GRPO from a *weak* policy learns nothing: most groups are all-wrong, `skipped` is 0.75–1.00. GRPO from a *good* policy (Lab 17's DPO model, 0.67 on addition) at `lr = 2e-4` with no reference model *destroys* it: reward 0.61 → 0.31 in 20 steps, held-out accuracy 0.67 → 0.07, because with `ppo_epochs = 1` nothing is clipped and Adam turns a few hundred noisy answer tokens into full-size updates. A KL anchor to a frozen copy (`kl_coef = 0.05`) at `lr = 2e-5` keeps the accuracy (0.67 → 0.70), which is the script's configuration for the small model; Chapter 19's KL term is the difference between improving a policy and wrecking one.
-
-The agent is the finale, and it deserves to be read line by line:
+### Full mode: every checkpoint on the same held-out sums
 
 ```
-   tool-SFT: 300 traces of 197 tokens, 200 steps, loss 10.365 -> 0.062
-   raw generation for 'What is 17 + 25?': '<|tool_call|>{"name": "calc", "arguments": {"expression": "17 + 25"}}<|end|>l: "17 + 25 = 34<|end|><'
-   TinyLM transcript:
-      USER: What is 17 + 25?
+| stage | checkpoint | model | greedy | 95% CI | sampled | pass@8 | perplexity |
+|---|---|---|---:|---|---:|---:|---:|
+| base | base_nano.pt | nano | 0.010 | [0.00, 0.03] | 0.001 | 0.01 | 2.91 |
+| mid | capstone_mid_full.pt | nano | 0.005 | [0.00, 0.01] | 0.001 | 0.01 | 2.86 |
+| sft | sft_add_student.pt | nano | 0.480 | [0.41, 0.55] | 0.476 | 0.65 | 2.71 |
+| dpo | capstone_dpo_full.pt | nano | 0.495 | [0.43, 0.56] | 0.487 | 0.66 | 2.71 |
+| grpo | capstone_grpo_full.pt | nano | 0.635 | [0.56, 0.70] | 0.603 | 0.69 | 2.72 |
+| opd | capstone_opd_full.pt | nano | 0.575 | [0.51, 0.65] | 0.557 | 0.75 | 2.73 |
+| teacher | sft_add_teacher.pt | small | 0.835 | [0.79, 0.89] | 0.620 | 0.93 | 1.90 |
+| nano1000 | sft_add_nano1000.pt | nano | 0.940 | [0.91, 0.97] | 0.841 | 0.95 | 2.71 |
+
+   one held-out sum through every checkpoint: 'What is 6 2 + 3 5?' (answer 97)
+      base     -> '+ 78 = 78'
+      mid      -> '+ 3 = 3'
+      sft      -> '6 2 + 3 5 = 9 9'
+      dpo      -> '6 2 + 3 5 = 9 7'
+      grpo     -> '6 2 + 3 5 = 9 7'
+      opd      -> '6 2 + 3 5 = 9 7'
+      teacher  -> '6 2 + 3 5 = 9 8'
+      nano1000 -> '6 2 + 3 5 = 9 7'
+```
+
+"Greedy" is the accuracy of the single most likely answer on all 200 sums, with a bootstrap 95 % interval (Chapter 23); "sampled" is the average accuracy of 8 answers drawn at temperature 1 on the first 100 sums, and pass@8 (Chapter 19's pass@N) the fraction of those 100 where at least one of the 8 is right. A rise in greedy accuracy with little change in pass@8 means the model already *could* produce the answer and now prefers it (sharpening); a rise in pass@8 means it can now reach answers it could not reach before (expansion). Read the table one row at a time.
+
+**Base and mid** continue the question as a Storyland document. Mid-training did its own job (math-text loss 1.771 → 1.576), but annealing on text with numbers does not teach the question-answer format; that is SFT's job, so mid-training is a measured side branch here.
+
+**SFT** takes held-out accuracy from 1 % to 48 % and *lowers* Storyland perplexity from 2.91 to 2.71. Replay is why: every SFT step also trains on a few windows of pretraining text, so the model keeps what it knew while it learns the new task. Without replay, a nano SFT run on 4,000 labels in Chapter 15 sent perplexity from 2.94 to 767.5. A perplexity that rises through post-training is catastrophic forgetting, not an inevitable cost of post-training, and replay removes it.
+
+**DPO** moves accuracy from 48 % to 49.5 %, well inside the interval. Its verifier-built pairs (one correct and one incorrect sample per prompt) came from only 354 of 1,500 prompts; on 461 all four samples were right and on 685 all were wrong. The policy learns to separate its own pairs (pair accuracy 0.88) without that transferring to new sums. When a checker exists, online RL uses it better; DPO's niche is preference data no program can grade (Chapter 17).
+
+**GRPO** lifts held-out accuracy from 48 % to 63.5 %, and the two intervals do not overlap. It used no labels: 2,000 unlabelled training-split prompts and `strict_verify` as the reward. Most of the gain is sharpening (greedy +15.5 points, sampled +12.7, pass@8 +4): the student could often reach the right sum among its samples, and RL taught it to prefer that answer. GRPO works from this start because the student is right about half the time, so half the groups contain both right and wrong samples. Two controls from Chapter 19 bound the claim: from a 300-label student that is right 22 % of the time, the same run reaches only 25.5 % (69 % of groups skipped as all-wrong), and from an SFT model that was merely under-trained, 300 more SFT steps beat 300 GRPO steps (58.5–73 % versus 56 %). RL wins here because this SFT run has used up what its labels can teach.
+
+**OPD** lifts the student from 48 % to 57.5 % by sampling its own answers and asking the small teacher (83.5 %) for a per-token opinion; the reverse KL fell from 0.29 to 0.09. It used 25,600 samples to GRPO's 38,400 and has the largest pass@8 of the post-trained rows (0.65 → 0.75): the teacher's per-token signal also taught answers the student could not reach before. Chapter 20 has the fair comparison: at about 5,000 samples each OPD and GRPO gained about the same (54.5 % and 53.5 %), and from the 22 % student, where GRPO's reward is mostly zero, OPD won clearly (32.5 % against 25.5 %).
+
+**The reference rows** put the gains in proportion. The teacher is a larger model given 4,000 labels. `nano1000` is the *same* nano model given 1,000 labels instead of 500, and it reaches 94 %, more than any post-training stage added. When labels are available they are the cheapest signal there is; GRPO and OPD are what you do when they are not. On `6 2 + 3 5` the SFT student writes `9 9`, four later checkpoints the correct `9 7`, and the teacher `9 8`: a teacher right 83.5 % of the time is still wrong on some sums, and a distilled student can inherit those errors.
+
+Every post-trained nano row keeps its perplexity between 2.71 and 2.73: GRPO and OPD, which have no replay of their own, cost no measurable fluency in 300–400 steps.
+
+### Quick mode
+
+Quick mode runs GRPO for 120 steps and OPD for 100 (instead of 300 and 400), tool-SFT for 400 steps on 600 traces (instead of 1,000 on 1,500), skips DPO and the sampled metrics, and asks the agent 30 questions instead of 60:
+
+```
+| 6. GRPO on unlabelled prompts with a verifier (Chapter 19) | 120 steps × 8 prompts × 16, reward 0.54 -> 0.59, 52% groups skipped | 55.6 |
+| 7. on-policy distillation from the small teacher (Chapter 20) | 100 steps × 16 prompts × 4, rKL 0.29 -> 0.24 | 65.3 |
+| 9. a small-model agent calls a calculator and copies its result (Chapters 21, 24) | tool-SFT 600 traces, 400 steps, loss 12.62 -> 0.02; tool called 30/30, correct 19/30 | 73.8 |
+
+| stage | checkpoint | model | greedy | 95% CI | sampled | pass@8 | perplexity |
+|---|---|---|---:|---|---:|---:|---:|
+| sft | sft_add_student.pt | nano | 0.480 | [0.41, 0.55] | - | - | 2.71 |
+| grpo | capstone_grpo_quick.pt | nano | 0.530 | [0.47, 0.59] | - | - | 2.71 |
+| opd | capstone_opd_quick.pt | nano | 0.505 | [0.44, 0.57] | - | - | 2.72 |
+
+12/12 checks passed in 227.7s
+```
+
+The shortened stages move in the right direction (53 % for GRPO and 50.5 % for OPD, from 48 %; the agent answers 19 of 30), but their intervals overlap the start: quick mode shows the pipeline working, the full run shows the size of each effect. Chapter 23's rule applies to your own work too: a difference smaller than the interval is not a result yet.
+
+### The agent
+
+The finale is the small model, tool-SFT'd on 1,500 mixed `+ - *` traces for 1,000 steps (loss 12.62 → 0.01), driving the agent loop of Chapter 24 on 60 held-out additions that appear in no trace:
+
+```
+   tool-SFT: 1500 mixed + - * traces of ~189 tokens, 1000 steps, loss 12.618 -> 0.008
+   TinyLM transcript (a held-out sum):
+      USER: What is 52 + 86?
       ASSISTANT:
-        -> call calc({"expression": "17 + 25"})
-        <- result: 42
-      ASSISTANT: 17 + 25 = 41
+        -> call calc({"expression": "52 + 86"})
+        <- result: 138
+      ASSISTANT: 52 + 86 = 138
       [done after 2 turns, 1 tool calls]
-   TinyLM called the tool and its final answer was wrong ('17 + 25 = 41')
+   one it got wrong:
+      USER: What is 65 + 96?
+      ASSISTANT:
+        -> call calc({"expression": "65 + 96"})
+        <- result: 161
+      ASSISTANT: 65 + 96 = 163
+      [done after 2 turns, 1 tool calls]
+   tool calls with the question's exact expression: 60/60
+   on 60 held-out sums the agent called the tool 60/60 times, copied the tool result 50/60 times and answered correctly 50/60 times (28s)
 ```
 
-After 200 steps of tool-SFT, starting from Lab 19's GRPO model, the 2.5M-parameter model emits a syntactically perfect tool call with the right operands, the harness runs `safe_eval("17 + 25")`, and `42` comes back as a `tool_result` turn. Then the model's second turn answers `17 + 25 = 41`: it copied the operands but did not copy the result it was handed. That is nearly the whole course in four lines: a pretrained model (Chapter 10), taught a chat format (15), sharpened on a task (17, 19), taught a tool protocol, driven by the loop of Chapter 24, and caught by a verifier rather than by itself (27). The raw generation shows what the harness hides: after `<|end|>` the model keeps going (`l: "17 + 25 = 34`) and `TinyLMBackend` keeps only the part before the first foreign role tag. The outcome is a coin flip at this scale: two earlier runs of the same recipe produced `17 + 25 = 42` (correct, tool result copied) and `calc("6 + 13")` followed by `6 + 13 = 21` (wrong operands, tool result ignored), and the nano model above never copies the operands at all. Copying two numbers out of a 200-token prompt into a template is a harder skill than the template, and it is the skill Chapter 21's reward pays for; tool-SFT teaches the *protocol* of tool use, agentic RL its *purpose*. The harness did its Chapter 27 job in every case: a bounded loop, a validated call, a sandboxed execution, and a transcript that records the call and the answer, so that a verifier, not the model, has the last word.
+The trained model now produces the shape of the scripted reference transcript on its own. It emits a well-formed tool call with the question's operands, the harness parses it and runs `safe_eval("52 + 86")` in its sandbox, `138` comes back as a `tool_result` turn, and the model's second turn copies it. The model never adds: the number in its answer is the number the tool returned. It called the tool on every question and was right on 50 of 60 (83 %), and every correct answer is the copied tool result. All ten failures look like the second transcript: the call was right and the right number was in the context, and the final turn wrote a different one (163 for 161). Copying is learned, but not perfectly; in quick mode, after 400 steps on 600 traces, the same question got `65 + 96 = 119`, a number of the model's own.
 
-The report is saved to `runs/capstone_report.md` and the figure to `figures/generated/lab29_capstone.png` (accuracy per stage on the left, seconds per stage on the right).
+Two controls explain the design of this stage. With traces of small additions only (numbers up to 40, where the answer can be computed from the question), the same small model, asked additions with operands from 41 to 99, answered *none* of them correctly. Lab 21 finds the cause: such a policy calls the tool on 98 % of questions and copies its result (a calculator that lies by +10 fools it 92 % of the time), but it sends the wrong expression; trained on additions with operands 0–99 instead, it gets 93 % right. And the nano model cannot run this stage at all: a trace is about 190 tokens and nano was pretrained with a 128-token context; extending its RoPE tables to 512 positions (Chapter 13) and then tool-SFT'ing it left it calling the tool with wrong operands and never answering correctly. One more measured detail: starting tool-SFT from the add-SFT teacher instead of the small base model was *worse* at 400 steps (27 of 60 correct against 40 of 60), possibly because its training on spelled digits (`5 2 + 8 6`) competes with the tool format's plain numbers (an untested guess; 60 questions give intervals of about ±12 points). Tool-SFT teaches the protocol and, with the right data, the habit of reading the tool; agentic RL (Chapter 21) would then reward the outcome directly. Throughout, the harness of Chapter 27 kept the loop bounded, the call validated and the execution sandboxed, and recorded a transcript so that a verifier, not the model, has the last word.
+
+The report is saved to `runs/capstone_report_{quick,full}.md` and the figure to `figures/generated/lab29_capstone.png` (greedy accuracy with intervals per checkpoint on the left, seconds per stage on the right).
 
 ## The scale-up map
 
@@ -257,7 +293,7 @@ nanochat is Lab 29 with some 10⁴ times the data, about 200 times the parameter
 
 **Evaluation infrastructure.** From a table on every checkpoint to a service: held-out internal evals, contamination checks on every source, agentic benchmarks (SWE-bench Verified, Terminal-Bench) in containers, and, after the 2026 audits (flawed tests in a majority of hard SWE-bench Verified tasks; BenchJack's benchmark exploits), a standing effort to audit the benchmarks themselves.
 
-**RL infrastructure with async rollouts.** Chapter 19's `grpo_step` samples, scores and updates in one process. At scale the sampler is a separate inference fleet with paged KV caches running **async rollouts** (generation runs continuously on its own workers and the trainer consumes finished trajectories as they arrive), with a small policy lag (corrected by the clipped ratio you implemented), and agentic environments (Chapter 21) are containers started per episode; AgentRL, SkyRL-Agent, verl and rollout-as-a-service are the 2026 frameworks. The algorithmic fixes (DAPO, Dr. GRPO, GSPO, adaptive rollouts) address the entropy collapse you saw when every group had zero variance. On-policy distillation from a large teacher (Chapter 20) is reported 10–30× cheaper than RL for comparable gains.
+**RL infrastructure with async rollouts.** Chapter 19's `grpo_step` samples, scores and updates in one process. At scale the sampler is a separate inference fleet with paged KV caches running **async rollouts** (generation runs continuously on its own workers and the trainer consumes finished trajectories as they arrive), with a small policy lag (corrected by the clipped ratio you implemented), and agentic environments (Chapter 21) are containers started per episode; AgentRL, SkyRL-Agent, verl and rollout-as-a-service are the 2026 frameworks. The algorithmic fixes (DAPO, Dr. GRPO, GSPO, adaptive rollouts) address the problems the capstone's GRPO log already shows at toy scale: groups whose samples all score the same carry no signal (half of them, in Lab 29), and the policy's entropy falls as it sharpens. On-policy distillation from a large teacher (Chapter 20) is reported 10–30× cheaper than RL for comparable gains; the capstone's own measurement is more modest (about equal per sample when the student is right half the time, clearly better when it is mostly wrong), which is the shape of the published argument: OPD's advantage grows as RL's reward gets sparser.
 
 **Safety.** Absent from the lab and from nanochat, mandatory in a product: a model spec (Chapter 22), RLAIF, refusal training, red-teaming, agentic-autonomy evals, interpretability as audit. The harness of Chapter 27 is the last line, not the first.
 
@@ -289,56 +325,57 @@ A checklist to tick honestly.
 - [ ] Build an eval harness with confidence intervals, a contamination check and a position-bias check (Ch. 23).
 - [ ] Write an agent loop with tools, a permission gate and hooks; manage a context budget; write an MCP server and client (Ch. 24–26).
 - [ ] Build a harness whose sessions resume from files and whose "done" is decided by tests (Ch. 27); choose, measure or decline a multi-agent pattern (Ch. 28).
-- [ ] Run the whole pipeline in one script, read the table of every checkpoint, and read a 2026 model card knowing which chapter built each term and what changes at scale.
+- [ ] Run the whole pipeline in one script, read the table of every checkpoint on held-out questions (intervals included), say which stage did what and which control bounds each claim, and read a 2026 model card knowing which chapter built each term and what changes at scale.
 
 ## Try it yourself ✍️
 
-1. **Fix a stage.** Force the capstone to train GRPO (`--fresh` with Lab 19's checkpoint renamed) with `MAX_VALUE = 5`, `steps = 40` and `temperature = 1.2`. Does any group get a non-zero variance, and does the reward move?
-2. **Reuse across labs.** Run Labs 15, 17 and 19 in `--full` mode, then the capstone in `--full`. Which stages say "reused", and does the table change?
-3. **A fairer table.** Add bootstrap confidence intervals (`llm.evals.bootstrap_ci`) to the checkpoint table and mark which differences are real at 95 %.
-4. **The alignment tax, measured.** Add a column with perplexity on the *chat-formatted* validation examples (as `compare_checkpoints` does) and check whether it falls while the Storyland perplexity rises.
-5. **Tool-SFT data.** Double the number of tool traces and include subtraction. Does the model copy the operands correctly more often? Count, over 20 questions, how many tool calls parse and how many have the right expression.
+1. **Reverse the answer.** Writing the answer's digits in reverse (`2 3 + 4 5 = 8 6`) raised held-out accuracy from 25 % to 81 % at equal training in Lab 15 (though Chapter 15 shows that which digit format wins depends on details such as the system prompt). Build a 500-label student in that format (copy the `"student"` recipe of `pipeline.get_add_sft`, reverse the answers, adapt the grader) and re-run stages 6–8. Does GRPO still add 15 points, or does a better start leave less to sharpen?
+2. **A start that is mostly wrong.** Train a 300-label student (`ADD_SFT_RECIPES` takes a new entry) and run GRPO and OPD from it. Watch the `skipped` column: Chapter 19 measured 69 % of groups skipped and a gain of 3.5 points for GRPO, and Chapter 20 10.5 points for OPD. Do you reproduce the gap?
+3. **Equal budgets, then a chain.** Give OPD 600 steps (38,400 samples, GRPO's budget) and compare again. Then run OPD from the GRPO checkpoint: does the second stage add anything? (The course has not measured this.)
+4. **Teach the shortcut.** Replace the mixed `+ - *` traces of stage 9 with additions of numbers up to 40, retrain, and count tool calls, correct expressions, copied results and correct answers on the held-out additions. Then add back 10 % of traces with operands from 41 to 99. How much coverage does it take before the calls are right?
+5. **Reuse across labs.** After Labs 19–21, run the capstone with `--reuse-labs`: it then takes Lab 19's GRPO, Lab 20's OPD and Lab 21's tool-SFT checkpoints when their recorded parent (or tool listing) matches, and prints that lineage. Which rows of the table change, and are the changes larger than their intervals? Why does the lab check a parent's name *and* modification time for its own files but only the name for other labs' files?
 6. **Your own scale-up row.** Pick a 2026 open-weight tech report and fill in one column of the scale-up map with the numbers it states; mark every number you could not find.
 
 ## Check yourself ✅
 
 <details><summary>1. Why does the capstone reuse checkpoints, and what could go wrong if it reused them blindly?</summary>
 
-Reuse makes the pipeline cheap to re-run and resumable after a failure: a stage loads its checkpoint from `runs/` and trains only if none exists. Blind reuse breaks the lineage: a DPO checkpoint trained from one SFT model would be evaluated as if it followed a different one, and a nano checkpoint could be loaded into a small run. The script checks `d_model` and reuses its own files only when their recorded parent matches.
+Reuse makes the pipeline cheap to re-run and resumable after a failure. Blind reuse breaks the lineage: a GRPO checkpoint trained from one SFT model would be reported as an improvement over a different one. Every `capstone_*` file records its parent (name plus modification time), and the script reuses it only when that parent is the checkpoint the current run is using; otherwise it retrains.
 </details>
 
-<details><summary>2. In the quick-mode table, Storyland perplexity rose from 2.90 (base) to 840 (SFT) and into the thousands (DPO, GRPO) while task accuracy rose from 0 to 0.40. Is that a bug?</summary>
+<details><summary>2. Storyland perplexity is 2.91 for the base model and 2.71–2.73 for every post-trained nano checkpoint. What keeps it there, and what would you expect without it?</summary>
 
-No. Storyland perplexity measures how well the model continues stories; SFT, DPO and GRPO train it to answer questions instead, and every step away from the pretraining distribution costs fluency (the small model pays less: 2.07 to 8.7 for DPO in full mode). This is Chapter 14's alignment tax at toy scale, and why post-training is evaluated with task accuracy and preference metrics, not perplexity.
+Replay: the shared SFT checkpoints were trained with pretraining text mixed into every step (`replay_weight=0.5`), so fine-tuning on sums did not overwrite what the model knew about stories. Without replay, Chapter 15 measured a nano SFT run (4,000 labels, 1,200 steps) sending perplexity from 2.94 to 767.5, which is catastrophic forgetting.
 </details>
 
-<details><summary>3. GRPO's reward stayed flat in quick mode. What diagnostic in the log explains it, and what would you change first?</summary>
+<details><summary>3. GRPO took the student from 48 % to 63.5 % with no labels. Why does it work from this start, and why would 500 more labels still be the better buy?</summary>
 
-`acc 0.00` on every step: every group of eight answers was wrong, so within each group the rewards were equal, advantages were zero and the update had nothing to push on. Change the starting point or the task difficulty (smaller operands, a better SFT model) before the RL hyperparameters; GRPO needs some correct samples to learn from.
+The student is right about half the time, so half the groups of 16 samples mix right and wrong answers and have a non-zero group-relative advantage; GRPO raises the probability of the accepted answers, mostly sharpening what the model could already sample (pass@8 only 0.65 → 0.69). From a student right 22 % of the time most groups are all wrong and GRPO gains little (25.5 %). The same nano model given 1,000 labels reaches 94 %: a label carries the full answer, a verifier about one bit per sample, so RL is for when labels have run out, not a substitute for them.
 </details>
 
-<details><summary>4. Name three things nanochat does differently from Lab 29 and one thing it does not do at all.</summary>
+<details><summary>4. Trained on tool traces for small additions (operands up to 40), the small model called the calculator and still got all 60 test additions (operands 41–99) wrong. Trained on mixed + - * traces with operands up to 99, it answered 83 % right. Why?</summary>
 
-Differently: ~10⁴× more data from FineWeb-Edu shards, a 65,536-entry tokenizer, a ~560M-parameter model trained with Muon in bfloat16 across eight GPUs, real benchmarks. Not at all: safety training (nor a preference stage or distillation).
+Shortcut learning, through missing coverage. The 0–40 policy does read the tool (Lab 21's lying calculator fools it 92 % of the time), but it had never copied an operand above 40 into a call, so it learned to write a familiar-looking expression: asked 57 + 68 it sends `calc("22 + 18")` and copies that wrong result. Traces whose operands span 0–99 make copying the question's numbers the only rule that fits the data; Lab 21's addition-only 0–99 control gets 93 %, so the range of operands, not the mix of operations, is what mattered.
 </details>
 
-<details><summary>5. At 100B+ parameters, which stage changes most in <em>kind</em> rather than in size, and why?</summary>
+<details><summary>5. Name three things nanochat does differently from Lab 29, and the stage that changes most in <em>kind</em> rather than size at 100B+.</summary>
 
-RL infrastructure. At toy scale sampling, scoring and updating happen in one process; at scale the sampler is a separate inference fleet with async rollouts, the trainer tolerates a policy lag corrected by the clipped ratio, and environments are containers started per episode. Curation and parallelism grow enormously but keep their shape; async RL changes the shape of the loop.
+nanochat streams ~10⁴× more data from FineWeb-Edu shards, uses a 65,536-entry tokenizer, and trains a ~560M-parameter model with Muon in bfloat16 across eight GPUs, evaluated on real benchmarks (with no preference stage, distillation or safety training). At 100B+ RL infrastructure changes in kind: the sampler becomes a separate inference fleet with async rollouts, the trainer tolerates a policy lag corrected by the clipped ratio, and environments are containers started per episode.
 </details>
 
 ## Key takeaways
 
-- The whole pipeline fits in one script because every stage is a function that loads a checkpoint and saves one; reuse and a lineage rule make it re-runnable.
-- The table of every checkpoint on the same questions is the deliverable; single-stage logs are diagnostics.
-- At toy scale stages show the right diagnostics rather than large gains: perplexity rises through post-training, GRPO needs correct samples, tool-SFT teaches a format before copying.
-- nanochat is the same pipeline with 10⁴× the data and a GPU; every function maps.
-- What changes at 1B → 100B+ is data volume and curation infrastructure, tokenizer size, FP8/FP4 and Muon, MoE, 4-D parallelism, eval infrastructure, async RL, and safety; what does not change is the loss, the block, the mask, the KL anchor, the group baseline and the verifier.
-- Staying current is a habit: primary sources, one reference per stage, aggregators as pointers, and one toy reproduction a month.
+- The whole pipeline fits in one script because every stage loads a checkpoint and saves one; checkpoint reuse and the lineage rule make it re-runnable without mixing up which model descends from which.
+- The table of every checkpoint on the same held-out questions, with intervals, is the deliverable; a stage's own training log is a diagnostic.
+- On held-out digit-by-digit sums each stage does its job: SFT 1 % → 48 % with perplexity kept by replay, GRPO 48 % → 63.5 % with no labels, OPD from a stronger teacher 48 % → 57.5 %, DPO on verifier-built pairs within noise.
+- Controls bound every claim: more SFT on the same labels overfits (36.5 %), GRPO from a mostly-wrong start gains little, and 1,000 labels (94 %) still beat every post-training stage.
+- A tool-using agent needs a context that holds the trace and data that cannot be answered without the tool: tool-SFT on mixed `+ - *` traces gives 60/60 tool calls and 50/60 correct copied answers; addition-only data gives no correct answers.
+- What changes at 1B → 100B+ is data volume, tokenizer size, FP8/FP4 and Muon, MoE, 4-D parallelism, eval infrastructure, async RL and safety; the loss, the block, the mask, the KL anchor, the group baseline and the verifier stay.
 
 ## Going deeper
 
 - 🆕 Karpathy, A. *nanochat* (October 2025), https://github.com/karpathy/nanochat ; Jordan, K. *modded-nanogpt* (2024–2026), https://github.com/KellerJordan/modded-nanogpt . The $100 pipeline and the speedrun lineage; read them file by file against `llm/`.
+- Lee, N. et al. "Teaching Arithmetic to Small Transformers" (2023), https://arxiv.org/abs/2307.03381 . Why the digit format and reversed answers decide what a small model can learn about addition.
 - 🆕 "SOAP, Muon, and Beyond: Pushing LLM Pretraining Scales" (July 2026), https://arxiv.org/abs/2607.20548 ; PyTorch blog on Muon with DeepSpeed, https://pytorch.org/blog/using-muon-optimizer-with-deepspeed/
 - 🆕 DeepSeek-AI, *DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence* (2026), https://arxiv.org/abs/2606.19348 ; discussion at https://www.lmsys.org/blog/2026-04-25-deepseek-v4/
 - 🆕 MXFP4 pretraining on native FP4 hardware (2026), https://arxiv.org/abs/2605.09825

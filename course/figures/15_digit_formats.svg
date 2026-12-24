@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="470" viewBox="0 0 900 470" font-family="system-ui, sans-serif">
+  <rect width="900" height="470" fill="#ffffff"/>
+  <text x="450" y="28" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">One sum, three spellings: what the model sees decides what SFT can teach</text>
+  <text x="450" y="48" text-anchor="middle" font-size="12" fill="#64748b">boxes are tokens of the course tokenizer · ␣ is a space token · green = the answer the model must produce</text>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker></defs>
+  <text x="20" y="99" font-size="13" font-weight="700" fill="#0f172a">plain</text>
+  <text x="20" y="115" font-size="11" fill="#64748b">one token per number</text>
+  <rect x="200" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="217.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">23</text>
+  <rect x="238" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="255.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> +</text>
+  <rect x="276" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="293.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="314" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="331.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">45</text>
+  <rect x="352" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="369.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> =</text>
+  <rect x="390" y="83" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="407.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="428" y="83" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="445.0" y="102" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">68</text>
+  <text x="472" y="101" font-size="12" fill="#0f172a">7 tokens</text>
+  <text x="200" y="135" font-size="12" fill="#334155">“68” is a single token, one of 190 such numbers below 199, unrelated in spelling to “23” or “45”.</text>
+  <text x="200" y="150" font-size="12" fill="#334155">The only strategy is a lookup table of 10,000 facts; a pair never seen gives nothing to go on.</text>
+  <text x="20" y="209" font-size="13" font-weight="700" fill="#0f172a">digits</text>
+  <text x="20" y="225" font-size="11" fill="#64748b">one digit per token (the course)</text>
+  <rect x="200" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="217.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">2</text>
+  <rect x="238" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="255.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="276" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="293.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">3</text>
+  <rect x="314" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="331.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> +</text>
+  <rect x="352" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="369.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="390" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="407.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">4</text>
+  <rect x="428" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="445.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="466" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="483.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">5</text>
+  <rect x="504" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="521.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> =</text>
+  <rect x="542" y="193" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="559.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="580" y="193" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="597.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">6</text>
+  <rect x="618" y="193" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="635.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">␣</text>
+  <rect x="656" y="193" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="673.0" y="212" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">8</text>
+  <text x="700" y="211" font-size="12" fill="#0f172a">13 tokens</text>
+  <text x="200" y="245" font-size="12" fill="#334155">The first answer digit, 6, needs 2 + 4 AND the carry from 3 + 5, which is not written yet:</text>
+  <text x="200" y="260" font-size="12" fill="#334155">the model must do the units column internally before it may emit the tens digit.</text>
+  <text x="20" y="319" font-size="13" font-weight="700" fill="#0f172a">reversed</text>
+  <text x="20" y="335" font-size="11" fill="#64748b">digits, answer units-first</text>
+  <rect x="200" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="217.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">2</text>
+  <rect x="238" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="255.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="276" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="293.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">3</text>
+  <rect x="314" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="331.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> +</text>
+  <rect x="352" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="369.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="390" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="407.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">4</text>
+  <rect x="428" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="445.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="466" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="483.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">5</text>
+  <rect x="504" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="521.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace"> =</text>
+  <rect x="542" y="303" width="34" height="28" rx="5" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/><text x="559.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace">␣</text>
+  <rect x="580" y="303" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="597.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">8</text>
+  <rect x="618" y="303" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="635.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">␣</text>
+  <rect x="656" y="303" width="34" height="28" rx="5" fill="#16a34a" fill-opacity="0.18" stroke="#16a34a" stroke-width="2"/><text x="673.0" y="322" text-anchor="middle" font-size="14" font-family="ui-monospace, monospace" font-weight="700">6</text>
+  <text x="700" y="321" font-size="12" fill="#0f172a">13 tokens</text>
+  <text x="200" y="355" font-size="12" fill="#334155">The units digit comes first: 8 = (3 + 5) mod 10; then 6 = 2 + 4 + the carry from the digit just written.</text>
+  <text x="200" y="370" font-size="12" fill="#334155">Every output digit depends only on tokens already in the context (Lee et al., 2023).</text>
+  <path d="M597.0,192 Q409.0,158 221.0,192" fill="none" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M597.0,192 Q504.0,158 411.0,192" fill="none" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M597.0,192 Q447.0,158 297.0,192" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <path d="M597.0,192 Q542.0,158 487.0,192" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <path d="M597.0,302 Q447.0,268 297.0,302" fill="none" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M597.0,302 Q542.0,268 487.0,302" fill="none" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="760" y="172" font-size="11" fill="#7c3aed">solid: the column it sums</text>
+  <text x="760" y="186" font-size="11" fill="#7c3aed">dashed: the hidden carry</text>
+  <rect x="20" y="395" width="860" height="62" rx="8" fill="#2563eb" fill-opacity="0.06" stroke="#2563eb" stroke-opacity="0.4"/>
+  <text x="34" y="418" font-size="13" font-weight="700" fill="#0f172a">Lab 15 --full, TinyLM-nano: 9,000 labelled sums, 1,200 SFT steps per spelling, greedy accuracy on 200 held-out sums:</text>
+  <text x="34" y="441" font-size="13" fill="#0f172a">plain 7%   ·   digits 25%   ·   reversed 81%      (pass@8 and the learning curves are in the chapter)</text>
+</svg>

@@ -416,6 +416,8 @@ def rubric_reward(completion: str, rubric: Sequence[tuple[str, Criterion]]) -> t
 # WARNING (deliberate): no criterion checks *correctness*, so ``rubric_reward("0 + 0 = 0")``
 # scores 1.0 for any question. Lab 17 uses this to show a policy exploiting a rubric; a real
 # rubric pairs style criteria with a verifiable-correctness criterion (``tasks.strict_verify``).
+# KNOWN HOLE (kept for Chapter 17, exercise 2): "has_equation" was written for plain numbers,
+# so spelled answers with a two-digit second operand ("2 4 + 3 8 = 6 2") fail it.
 ARITHMETIC_RUBRIC: list[tuple[str, Criterion]] = [
     ("has_equation", lambda c: re.search(r"\d+ [+-] \d+ = -?\d+", c) is not None),
     ("single_line", lambda c: len(c.strip().split("\n")) == 1),

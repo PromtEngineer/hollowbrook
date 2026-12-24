@@ -21,14 +21,14 @@
     <use href="#dp-gpu" x="90" y="100"/>
     <text x="58" y="50" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 0</text>
     <text x="148" y="50" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 1</text>
-    <text x="58" y="150" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 2</text>
-    <text x="148" y="150" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 3</text>
+    <text x="58" y="258" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 2</text>
+    <text x="148" y="258" text-anchor="middle" font-size="10" fill="#f59e0b">batch shard 3</text>
     <!-- ring all-reduce arrows -->
     <path d="M100 100 A 45 45 0 1 1 100 200" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrowR)"/>
     <path d="M110 200 A 45 45 0 1 1 110 100" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrowR)"/>
-    <text x="102" y="270" text-anchor="middle" font-size="11" fill="#dc2626">all-reduce gradients</text>
-    <text x="102" y="286" text-anchor="middle" font-size="11" fill="#dc2626">(every step, 2·(N−1)/N·|grads|)</text>
-    <text x="102" y="312" text-anchor="middle" font-size="10" fill="#64748b">ZeRO/FSDP: shard the copies too</text>
+    <text x="102" y="280" text-anchor="middle" font-size="11" fill="#dc2626">all-reduce gradients</text>
+    <text x="102" y="295" text-anchor="middle" font-size="11" fill="#dc2626">(every step, 2·(N−1)/N·|grads|)</text>
+    <text x="102" y="316" text-anchor="middle" font-size="10" fill="#64748b">ZeRO/FSDP: shard the copies too</text>
   </g>
 
   <!-- ===== Panel 2: Tensor parallel ===== -->

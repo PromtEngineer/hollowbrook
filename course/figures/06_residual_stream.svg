@@ -100,12 +100,12 @@
   <!-- legend -->
   <rect x="740" y="380" width="150" height="130" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1"/>
   <text x="815" y="402" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Legend</text>
-  <line x1="752" y1="422" x2="782" y2="422" stroke="#2563eb" stroke-width="2" marker-end="url(#arrB)"/>
-  <text x="790" y="426" font-size="11" fill="#0f172a">read (via norm)</text>
-  <line x1="752" y1="447" x2="782" y2="447" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrO)"/>
-  <text x="790" y="451" font-size="11" fill="#0f172a">write (addition)</text>
-  <line x1="752" y1="472" x2="782" y2="472" stroke="#0f172a" stroke-width="3"/>
-  <text x="790" y="476" font-size="11" fill="#0f172a">stream, never</text>
-  <text x="790" y="490" font-size="11" fill="#0f172a">normalised in place</text>
+  <line x1="750" y1="422" x2="774" y2="422" stroke="#2563eb" stroke-width="2" marker-end="url(#arrB)"/>
+  <text x="782" y="426" font-size="11" fill="#0f172a">read (via norm)</text>
+  <line x1="750" y1="447" x2="774" y2="447" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrO)"/>
+  <text x="782" y="451" font-size="11" fill="#0f172a">write (addition)</text>
+  <line x1="750" y1="472" x2="774" y2="472" stroke="#0f172a" stroke-width="3"/>
+  <text x="782" y="476" font-size="11" fill="#0f172a">stream, never</text>
+  <text x="782" y="490" font-size="11" fill="#0f172a">normalised in place</text>
   <text x="815" y="505" text-anchor="middle" font-size="10" fill="#64748b">x ← x + f(norm(x))</text>
 </svg>

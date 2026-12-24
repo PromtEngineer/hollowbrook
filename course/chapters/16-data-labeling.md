@@ -49,24 +49,28 @@ from llm.tasks import make_examples
 A **preference pair** is `(prompt, chosen, rejected)`: two answers to one prompt and the verdict that the first is better. `reward.PreferencePair` stores the prompt as chat messages so the pair can be rendered with the same template as SFT. Cheapest of all is to *manufacture* the rejected answer: take a task with a reference answer and corrupt it in one of the ways real models fail.
 
 ```python
-examples = make_examples(30, seed=0, tasks=["upper", "reverse", "add", "count"])
+examples = make_examples(30, seed=0, tasks=["upper", "reverse", "add", "count"], split="train")
 pairs = make_preference_pairs(examples, n_wrong_styles=2, seed=0)   # 60 pairs
 p = pairs[4]
 p.prompt_messages[-1]["content"], p.chosen, p.rejected, p.meta["style"]
-# ('What is 36 + 17?', '36 + 17 = 53',
-#  'That is a great question. After careful thought, 36 + 17 = 55. Let me know if you need more.', 'verbose')
+# ('What is 3 6 + 1 7?', '3 6 + 1 7 = 5 3',
+#  'That is a great question. After careful thought, 3 6 + 1 7 = 5 5. Let me know if you need more.', 'verbose')
 ```
 
-The five failure styles in `reward.WRONG_STYLES` are `wrong` (a plausible incorrect answer), `off_by_one`, `verbose` (a wrong answer wrapped in chat filler), `empty` (`"I don't know."`) and `junk` (the *correct* answer followed by rambling). The last one matters: a verifier accepts `5 kite kite kite kite` because the number is right, so only a reward model that has learned "clean and short wins" can rank it below `5`. That is the kind of taste preference learning exists to teach.
+Arithmetic is spelled one digit per token, as everywhere in Part III (Chapter 15 explains why), and `split="train"` keeps every sum out of the held-out test split, because preference pairs are training data. The five failure styles in `reward.WRONG_STYLES` are `wrong` (a plausible incorrect answer, for a sum the true total moved by 1, 2 or 10 and spelled the same way), `off_by_one`, `verbose` (a wrong answer wrapped in chat filler), `empty` (`"I don't know."`) and `junk` (the *correct* answer followed by rambling). The last one matters: a verifier accepts `5 kite kite kite kite` because the number is right, so only a reward model that has learned "clean and short wins" can rank it below `5`. That is the kind of taste preference learning exists to teach.
 
 One step more realistic is **rejection sampling**: sample several answers from the model itself, grade them with the verifier, and pair a correct one with an incorrect one. This produces *on-policy* pairs (Chapter 14): the rejected answer is a mistake the model actually makes, not one we imagined.
 
 ```python
-pairs_op, stats = make_preference_pairs_from_model(model, tok, examples[:8], n_samples=4, max_new_tokens=12)
-stats   # {'n_prompts': 8, 'n_pairs': 0, 'n_all_correct': 0, 'n_all_wrong': 8, 'sample_accuracy': 0.0}   (base model)
+from llm.pipeline import get_tokenizer, get_add_sft, run_path
+tok = get_tokenizer()
+student, _ = get_add_sft("student")      # the shared SFT checkpoint: nano, 500 labelled sums, ~48% on held-out sums
+prompts = make_examples(100, seed=99, tasks=["add"], split="train")    # unlabelled: only the verifier needs answers
+pairs_op, stats = make_preference_pairs_from_model(student, tok, prompts, n_samples=4, max_new_tokens=24)
+stats   # {'n_prompts': 100, 'n_pairs': 24, 'n_all_correct': 25, 'n_all_wrong': 51, 'sample_accuracy': 0.3675}
 ```
 
-On the base model every sample is wrong, so there is nothing to rank and no pair is produced; on the SFT model from Chapter 15 the same call returns pairs for every prompt where at least one of four samples is right and one is wrong. Prompts where *all* samples agree, right or wrong, teach nothing about ranking and are skipped: this is the same "no gradient from a uniform group" property that GRPO has (Chapter 19).
+On the base model every sample is wrong, so there is nothing to rank and no pair is produced. On the student, a pair appears for every prompt where at least one of four samples is right and one is wrong. Prompts where *all* samples agree, right or wrong, teach nothing about ranking and are skipped: this is the same "no gradient from a uniform group" property that GRPO has (Chapter 19).
 
 ### Step 2: kappa in twelve lines
 
@@ -132,23 +136,28 @@ Keeping `seconds` and `annotator` in the record is not bureaucracy: items labell
 
 ```bash
 python3 labs/lab16_labeling.py            # quick: 30 prompts, about 15 s
-python3 labs/lab16_labeling.py --full     # 150 prompts, a finer flip-rate sweep, 40 on-policy prompts from the small SFT model
+python3 labs/lab16_labeling.py --full     # 150 prompts, a finer flip-rate sweep, 300 on-policy prompts from two SFT models
 ```
 
-(Nothing here trains a model. Sections 1 to 6 take a few seconds; section 7 samples from a model, and its time depends on how busy the CPU is: on the shared machine used for the final review it took 6 s in quick mode and about four minutes for the full run's 40 prompts with the small model, and a few seconds each on an idle CPU.)
+(Nothing here trains a model. Sections 1 to 6 take a few seconds; section 7 samples from the shared addition checkpoints of `pipeline.get_add_sft`, which are built once and cached in `runs/`. The whole run took about 5 s in quick mode and 30 s in full mode.)
 
-Section 1 builds the set. Thirty prompts on four tasks, two failure styles each:
+Section 1 builds the set. Thirty prompts on four tasks, two failure styles each; the lab prints the addition pairs first:
 
 ```
 30 prompts -> 60 pairs (2 failure styles per prompt)
-failure styles: {'junk': 8, 'wrong': 15, 'empty': 16, 'verbose': 9, 'off_by_one': 12}
+failure styles: {'junk': 7, 'wrong': 17, 'empty': 17, 'verbose': 10, 'off_by_one': 9}
+  [add    |verbose   ] 'What is 3 6 + 1 7?'
+      chosen  : '3 6 + 1 7 = 5 3'
+      rejected: 'That is a great question. After careful thought, 3 6 + 1 7 = 5 5. Let me know if you need more.'
+  [add    |off_by_one] 'What is 3 6 + 1 7?'
+      chosen  : '3 6 + 1 7 = 5 3'
+      rejected: '3 6 + 1 7 = 5 5'
   [count  |junk      ] 'How many words: green drum bird cat pear'
       chosen  : '5'
       rejected: '5 kite kite kite kite'
-  [add    |verbose   ] 'What is 36 + 17?'
-      chosen  : '36 + 17 = 53'
-      rejected: 'That is a great question. After careful thought, 36 + 17 = 55. Let me know if you need more.'
 ```
+
+The two `3 6 + 1 7` pairs are the same mistake in two wrappers: a labeler, or a reward model, must penalise the wrong digit whether or not it comes with chat filler.
 
 Section 2 is the agreement measurement. The noisy annotator flips 20% of labels:
 
@@ -176,12 +185,12 @@ Kappa falls faster than the flip rate rises: a labeler who is wrong one time in 
 Section 3 runs the swap test on three judges:
 
 ```
-  rule_based_judge (verifier)  position-bias rate 0.00 | accuracy vs gold (random order) 0.92 | ...on 'verbose' pairs 1.00
-  first_wins                   position-bias rate 1.00 | accuracy vs gold (random order) 0.42 | ...on 'verbose' pairs 0.44
-  longer_wins                  position-bias rate 0.00 | accuracy vs gold (random order) 0.08 | ...on 'verbose' pairs 0.00
+  rule_based_judge (verifier)  position-bias rate 0.00 | accuracy vs gold (random order) 0.88 | ...on 'verbose' pairs 1.00
+  first_wins                   position-bias rate 1.00 | accuracy vs gold (random order) 0.42 | ...on 'verbose' pairs 0.40
+  longer_wins                  position-bias rate 0.00 | accuracy vs gold (random order) 0.12 | ...on 'verbose' pairs 0.00
 ```
 
-Three different failures. `first_wins` is exposed by the swap test on every pair, and when the answers are presented in random order it scores 0.42, chance. `longer_wins` passes the swap test perfectly (length does not depend on order) and is still nearly always wrong, because every `verbose` and `junk` rejected answer is longer than the clean correct one: this is **verbosity bias**, the tendency of a judge to prefer the longer answer regardless of content, and the swap test cannot see it. You catch it by comparing win-rate against length difference, or, as here, by planting pairs whose rejected answer is long. The verifier-backed judge misses 8% of pairs: those are `junk` pairs, where both answers are correct by the verifier and the rule falls through to a tie. **Self-preference bias**, the third one on the figure, is a judge preferring text in its own style, and cannot be shown with a rule-based judge; the check is to use a judge from a different model family than the one that wrote the answers.
+Three different failures. `first_wins` is exposed by the swap test on every pair, and when the answers are presented in random order it scores 0.42, chance. `longer_wins` passes the swap test perfectly (length does not depend on order) and is still nearly always wrong, because every `verbose` and `junk` rejected answer is longer than the clean correct one: this is **verbosity bias**, the tendency of a judge to prefer the longer answer regardless of content, and the swap test cannot see it. You catch it by comparing win-rate against length difference, or, as here, by planting pairs whose rejected answer is long. The verifier-backed judge misses 12% of pairs: those are the seven `junk` pairs, where both answers are correct by the verifier and the rule falls through to a tie. **Self-preference bias**, the third one on the figure, is a judge preferring text in its own style, and cannot be shown with a rule-based judge; the check is to use a judge from a different model family than the one that wrote the answers.
 
 Section 4 deduplicates 120 generated prompts plus 13 planted near-duplicates:
 
@@ -196,9 +205,9 @@ why the short near-dups survive: Jaccard({'in capitals kite', 'write in capitals
 ✅ ...and none of the 5 short ones: 3-word shingles on a 4-word prompt are too coarse
 ```
 
-Seventeen of the 120 generated prompts were exact repeats: with a 55-word pool, `Write in capitals: kite` comes up again and again, and a preference set with the same prompt ten times over-weights that prompt ten-fold in DPO. In `--full`, 160 of 600 generated prompts are exact repeats, more than a quarter. MinHash then catches every one of the eight (thirty in `--full`) story prompts whose question was edited by two words (their forty-odd shingles overlap at about 0.9), and none of the five four-word prompts with ` please` appended, for the reason the `jaccard` line prints. Real instruction sets have both kinds: long multi-paragraph prompts that MinHash handles, and short ones that need a different tool.
+Seventeen of the 120 generated prompts were exact repeats: with a 55-word pool, `Write in capitals: kite` comes up again and again, and a preference set with the same prompt ten times over-weights that prompt ten-fold in DPO. In `--full`, 165 of 600 generated prompts are exact repeats, more than a quarter. MinHash then catches every one of the eight (thirty in `--full`) story prompts whose question was edited by two words (their forty-odd shingles overlap at about 0.9), and none of the five four-word prompts with ` please` appended, for the reason the `jaccard` line prints. Real instruction sets have both kinds: long multi-paragraph prompts that MinHash handles, and short ones that need a different tool.
 
-Section 5 re-mixes the 108 survivors with `add` up-weighted 3:1 (22 → 30 items) and `count` down-weighted (19 → 14); in `--full` the same weights take `reverse` from 49 to 94 items and `count` from 109 to 48, which is the lever you pull when one task is over-represented in what the labelers happened to receive. Section 6 writes the two annotators' files:
+Section 5 re-mixes the 108 survivors with `add` up-weighted 3:1 (20 → 33 items) and `count` down-weighted (20 → 11); in `--full` the same weights take `reverse` from 50 to 92 items and `count` from 110 to 40, which is the lever you pull when one task is over-represented in what the labelers happened to receive. Section 6 writes the two annotators' files:
 
 ```
 first line: {"id": 1, "prompt": "How many words: green drum bird cat pear", "response_a": "5 kite kite kite kite", "response_b": "5", "label": "B", "rubric": [1, 2, 3], "no...
@@ -207,34 +216,32 @@ read back 60 pairs from the perfect annotator (60 identical to the originals); 5
 ✅ kappa recomputed from the two files = 0.718 (paste them into the interactive to confirm)
 ```
 
-`runs/preferences.jsonl` and `runs/preferences_annotator2.jsonl` can be pasted into the interactive's two kappa boxes, which will print the same 0.718. Section 7 tries rejection sampling. Before Lab 15 has run, it falls back to the base model, and the result is the on-policy lesson of Chapter 14 in one line:
+`runs/preferences.jsonl` and `runs/preferences_annotator2.jsonl` can be pasted into the interactive's two kappa boxes, which will print the same 0.718. Section 7 turns to on-policy pairs: 100 unlabelled addition prompts from the train split, four samples each at temperature 1. The base model first, then the shared SFT student of Chapters 17 to 20:
 
 ```
-stats: {'n_prompts': 8, 'n_pairs': 0, 'n_all_correct': 0, 'n_all_wrong': 8, 'sample_accuracy': 0.0}
-✅ a base model is almost never right, so rejection sampling yields (almost) no pairs: on-policy data needs a policy that sometimes succeeds
+base model (nano): 4 samples x 8 prompts in 0.3s
+  stats: {'n_prompts': 8, 'n_pairs': 0, 'n_all_correct': 0, 'n_all_wrong': 8, 'sample_accuracy': 0.0}
+SFT student (nano, 500 labels): 4 samples x 100 prompts in 2.7s
+  stats: {'n_prompts': 100, 'n_pairs': 24, 'n_all_correct': 25, 'n_all_wrong': 51, 'sample_accuracy': 0.3675}
+  'What is 3 2 + 9 3?': chosen '3 2 + 9 3 = 1 2 5' | rejected '3 2 + 9 3 = 1 4 4'
+  'What is 2 2 + 7 2?': chosen '2 2 + 7 2 = 9 4' | rejected '2 2 + 7 2 = 8 4'
+✅ a base model is never right, so rejection sampling yields no pairs: on-policy data needs a policy that sometimes succeeds
+✅ ...but most prompts are all-right or all-wrong: per-prompt accuracy is bimodal, so most prompts give no pair
 ```
 
-Once `runs/sft_nano.pt` exists, the quick run samples four answers per prompt from it at temperature 1:
+The base model gives nothing, which is the on-policy lesson of Chapter 14 in one line. The student is right on 37% of its samples, yet only 24 of 100 prompts produce a pair: on 25 it was right four times out of four, on 51 wrong four times out of four. Its accuracy is not "37% on every prompt" but closer to "sure and right on some sums, sure and wrong on others", and only the undecided middle yields a ranking. The pairs it does yield are the valuable kind: `8 4` for `2 2 + 7 2` is a tens-digit slip this model actually makes, not one we invented, which is the difference between on-policy and synthetic preference data. (Chapter 17 builds its DPO pairs the same way.)
+
+The `--full` run samples 300 prompts from the student and from the shared teacher (TinyLM-small, 4,000 labels, about 84% greedy accuracy on held-out sums):
 
 ```
-sampling 4 answers x 8 prompts from runs/sft_nano.pt: 6.2s
-stats: {'n_prompts': 8, 'n_pairs': 2, 'n_all_correct': 0, 'n_all_wrong': 6, 'sample_accuracy': 0.1875}
-  'Write in capitals: boat': chosen 'BOAT' | rejected 'WOAT'
-  'Write in capitals: lake': chosen 'LAKE' | rejected 'OXar'
+SFT student (nano, 500 labels): 4 samples x 300 prompts in 9.8s
+  stats: {'n_prompts': 300, 'n_pairs': 75, 'n_all_correct': 85, 'n_all_wrong': 140, 'sample_accuracy': 0.4091666666666667}
+SFT teacher (small, 4,000 labels): 4 samples x 300 prompts in 20.5s
+  stats: {'n_prompts': 300, 'n_pairs': 196, 'n_all_correct': 80, 'n_all_wrong': 24, 'sample_accuracy': 0.6441666666666667}
+  'What is 4 7 + 4 9?': chosen '4 7 + 4 9 = 9 6' | rejected '4 7 + 4 9 = 9 5'
 ```
 
-Six of eight prompts had four wrong samples and produced nothing; two had at least one right and one wrong, and those give pairs whose rejected answer (`WOAT`) is a mistake this model actually makes, not one we invented. That is the difference between on-policy and synthetic preference data, and why the rejected side of a good preference set looks like the model's own near-misses. With `runs/sft_small.pt` from the `--full` run of Lab 15, the `--full` run samples 40 prompts:
-
-```
-sampling 4 answers x 40 prompts from runs/sft_small.pt: 229.6s
-stats: {'n_prompts': 40, 'n_pairs': 7, 'n_all_correct': 24, 'n_all_wrong': 9, 'sample_accuracy': 0.7}
-  'Reverse the word: rope': chosen 'epor' | rejected 'ypor'
-  'How many words: flag small hat black': chosen '4' | rejected '6'
-  'How many words: frog small': chosen '2' | rejected '4'
-prompts with all-correct samples: 24, all-wrong: 9 — neither kind produces a pair
-```
-
-Now the arithmetic runs the other way: the small SFT model gets 70% of its samples right, so 24 of 40 prompts produce four correct answers and teach nothing about ranking either. Only 7 prompts fall in the band where the model is *sometimes* right, and those are the ones worth labelling. This is why rejection-sampling pipelines raise the temperature, sample more than four answers, and steer the prompt distribution toward the model's current frontier (the 2026 papers below make that steering explicit): a preference set is most informative exactly where the policy is undecided.
+The stronger model gives *more* pairs, 196 against 75, and not because it is more often all-correct (80 prompts against the student's 85) but because it is rarely all-wrong (24 against 140): sampled at temperature 1 it is right 64% of the time and *undecided* on two prompts in three. A preference set is most informative exactly where the policy is undecided, and how many such prompts a model has depends on the spread of its per-prompt accuracy, not on its average. This is why rejection-sampling pipelines tune the temperature, sample more than four answers, and steer the prompt distribution toward the model's current frontier (the 2026 papers below make that steering explicit).
 
 The lab saves `figures/generated/lab16_labeling.png`: kappa against flip rate on the left; on the right, for each judge, the swap-test failure rate (position bias) next to the error rate on long-but-wrong pairs (verbosity bias), which shows that the two checks catch different judges.
 
@@ -257,7 +264,7 @@ What is settled: measure agreement before scaling; run the swap test on every LL
 3. **Standard error of kappa.** Bootstrap the 60-item kappa (resample items with replacement 1,000 times, as `evals.bootstrap_ci` does for accuracy). How wide is the 95% interval? How many items would you need to distinguish kappa 0.6 from 0.7?
 4. **A verbosity-aware check.** Write `verbosity_check(judge, pairs)` that reports the judge's win-rate for the longer answer, split by whether the longer answer is the chosen one. Run it on the three judges. Which of them does the swap test miss and this catch?
 5. **Short-prompt dedup.** Replace `shingles` with character 5-grams (a copy of the function using `text[i:i+5]`) and re-run the dedup section. Does the ` please` near-duplicate get caught at 0.8 now? What happens to the story near-duplicates?
-6. **Rejection sampling at temperature.** After Lab 15, call `make_preference_pairs_from_model` on the SFT model at temperatures 0.5, 1.0 and 1.5 with 8 samples. Plot `n_pairs` and `sample_accuracy` against temperature. Why is the best temperature for *pairs* not the best for *accuracy*?
+6. **Rejection sampling at temperature.** Call `make_preference_pairs_from_model` on the shared student (`get_add_sft("student")`) at temperatures 0.5, 1.0 and 1.5 with 8 samples, on the same 100 addition prompts. Plot `n_pairs` and `sample_accuracy` against temperature. Why is the best temperature for *pairs* not the best for *accuracy*?
 
 ## Check yourself ✅
 
@@ -268,7 +275,7 @@ Kappa subtracts the agreement expected by chance from each annotator's label fre
 
 <details><summary>2. What does the swap test detect, what does it not detect, and how would you catch the second thing?</summary>
 
-It detects position bias: a judge whose verdict changes when the two answers are swapped. It cannot detect verbosity bias (preferring the longer answer) or self-preference, because those do not depend on order; `longer_wins` passes the swap test and is wrong 92% of the time. Verbosity bias is caught by comparing win-rate against the length difference, or by planting pairs whose longer answer is wrong; self-preference by judging with a model from a different family than the one that wrote the answers.
+It detects position bias: a judge whose verdict changes when the two answers are swapped. It cannot detect verbosity bias (preferring the longer answer) or self-preference, because those do not depend on order; `longer_wins` passes the swap test and is wrong 88% of the time. Verbosity bias is caught by comparing win-rate against the length difference, or by planting pairs whose longer answer is wrong; self-preference by judging with a model from a different family than the one that wrote the answers.
 </details>
 
 <details><summary>3. Why does <code>make_preference_pairs_from_model</code> return zero pairs from the base model, and what property of on-policy methods does that illustrate?</summary>
@@ -292,7 +299,7 @@ MinHash estimates Jaccard similarity of 3-word shingle sets. A forty-word story 
 - Pairwise labels with a rubric are the 2026 default; Likert drifts, rankings are pairwise labels in bulk.
 - Report Cohen's kappa, not raw agreement: $\kappa = (p_o - p_e)/(1 - p_e)$; the interactive's 67% raw agreement is kappa 0.36.
 - LLM judges have position, verbosity and self-preference biases; the swap test catches only the first, so plant long-but-wrong pairs and use a different judge family.
-- Cheap preference pairs come from verifiers (rejection sampling) and synthetic corruption; on-policy pairs need a model that sometimes succeeds.
+- Cheap preference pairs come from verifiers (rejection sampling) and synthetic corruption; on-policy pairs need a model that is *undecided* on a prompt, so a 37%-accurate student yields pairs on only 24 of 100 prompts and a stronger, less bimodal teacher on 196 of 300.
 - Prompts are documents: exact-dedup, MinHash (with care for short texts), decontaminate, and mix by task before training.
 
 ## Going deeper

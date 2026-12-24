@@ -7,7 +7,7 @@
 
 ## Why this matters
 
-You now have a shelf of TinyLM checkpoints: base models of two sizes, an annealed one, SFT, distilled, tool-using and constitution-aligned ones. Which is best? The question sounds simple and every part of it is a trap. "Best at what" has to be a task with a checkable answer, or a judge, and judges have biases. The number you get has an error bar, and with a few dozen items the error bar is wider than the differences you are trying to see. The items may have leaked into training, in which case the score measures memory rather than skill; in 2026 this was reported to have happened to the most-cited coding benchmark in the field. And an agent can score well by gaming the grader rather than solving the task. **Evaluation** is the discipline of producing numbers that survive these traps, and it is what every other chapter's claims rest on: "GRPO raised accuracy from 0.4 to 0.8" is only a fact if the eval was clean, large enough, and measured the right thing. In this chapter you build the harness, run every checkpoint through it with confidence intervals, plant a contamination and watch it inflate a score, and catch a biased judge with a two-line test.
+You now have a shelf of TinyLM checkpoints: base models of two sizes, the shared Part III students and teacher, and the DPO, GRPO, distilled, tool-using and constitution-aligned models built on them. Which is best? The question sounds simple and every part of it is a trap. "Best at what" has to be a task with a checkable answer, or a judge, and judges have biases. The number you get has an error bar, and with a few dozen items the error bar is wider than the differences you are trying to see. The items may have leaked into training, in which case the score measures memory rather than skill; in 2026 this was reported to have happened to the most-cited coding benchmark in the field. And an agent can score well by gaming the grader rather than solving the task. **Evaluation** is the discipline of producing numbers that survive these traps, and it is what every other chapter's claims rest on: "GRPO raised held-out accuracy from 0.48 to 0.635" (Chapter 19) is only a fact because the eval was clean (test-split sums never trained on), large enough (200 items), and measured the right thing. In this chapter you build the harness, run every checkpoint through it with confidence intervals, plant a contamination and watch it inflate a score, and catch a biased judge with a two-line test.
 
 ## The idea in pictures 📐
 
@@ -51,7 +51,7 @@ from llm.pipeline import get_tokenizer, get_tokens, run_path
 tok = get_tokenizer()
 _, val_tokens = get_tokens(tok)                              # held-out Storyland stream, (N,) ids
 model = TinyLM.load(run_path("base_small.pt"))
-print(perplexity(model, val_tokens, batch_size=8, seq_len=128, n_batches=10))   # 2.07 for base_small.pt
+print(perplexity(model, val_tokens, batch_size=8, seq_len=128, n_batches=10))   # 1.98 for base_small.pt
 ```
 
 `perplexity` is `exp` of the mean next-token loss over fixed random windows of the stream (same windows every call, so it is reproducible). Read the number as "the model is as unsure as if it were choosing uniformly among this many tokens". It is a fine way to compare two pretraining runs on the same data; it says nothing about whether the model can add.
@@ -59,12 +59,14 @@ print(perplexity(model, val_tokens, batch_size=8, seq_len=128, n_batches=10))   
 ### Exact-match accuracy, with an error bar
 
 ```python
-eval_set = tasks.make_examples(84, seed=2023, max_value=20)  # 7 task types, checkable answers
-model = TinyLM.load(run_path("sft_small.pt"))                # the base model scores 0.00 on every task
-res = eval_tasks(model, tok, eval_set, max_new_tokens=24)    # greedy decoding
-print(res.accuracy, res.per_task)                            # 0.43 {'reverse': 1.0, 'first': 0.0, 'add': 0.0, ...}
-print(res.table())                                           # markdown with 95% CIs per task
-lo, hi = bootstrap_ci(res.correct)                           # (0.32, 0.54) for accuracy 0.43 on 84 items
+eval_set = tasks.make_examples(200, seed=2, tasks=["add"], split="test")   # held-out sums: never in any training set
+print(eval_set[0].prompt, "->", eval_set[0].answer)          # What is 1 0 + 4 6? -> 1 0 + 4 6 = 5 6
+model = TinyLM.load(run_path("sft_add_student.pt"))          # the shared Part III student (500 labelled sums)
+res = eval_tasks(model, tok, eval_set, max_new_tokens=24)    # greedy decoding, 24 new tokens
+print(res.accuracy)                                          # 0.48
+lo, hi = bootstrap_ci(res.correct)
+print(round(lo, 2), round(hi, 2))                            # 0.41 0.55
+print(res.samples[1])                                        # ('What is 7 4 + 8 7?', '7 4 + 8 7 = 1 6 1', True)
 ```
 
 `eval_tasks` asks every question through the chat template at temperature 0, grades with `tasks.verify` (the same function that was the reward in Chapter 19), and keeps the per-item 0/1 scores. `bootstrap_ci` resamples those scores with replacement 1,000 times and reports the central 95% of the resampled means. The formula for a rough half-width is:
@@ -106,100 +108,121 @@ A **judge** is any function `(prompt, answer_a, answer_b) → "A" | "B" | "tie"`
 ### One table for every checkpoint
 
 ```python
-print(compare_checkpoints([run_path("base_nano.pt"), run_path("lab20_student_opd.pt")], tok, eval_set[:8]))
+print(compare_checkpoints([run_path(n) for n in ("base_nano.pt", "sft_add_student.pt", "sft_add_nano1000.pt")],
+                          tok, eval_set[:8], max_new_tokens=24))
 # | checkpoint | accuracy | perplexity |
 # |---|---:|---:|
-# | base_nano.pt | 0.00 | 25849.2 |
-# | lab20_student_opd.pt | 0.12 | 45242.1 |      (these change whenever Lab 20 is rerun)
+# | base_nano.pt | 0.00 | 3552.5 |
+# | sft_add_student.pt | 0.62 | 2365.8 |
+# | sft_add_nano1000.pt | 1.00 | 9670.6 |
 ```
 
-`compare_checkpoints` loads each path, runs `eval_tasks`, and measures perplexity on the chat-formatted eval items themselves (so it tracks how well each checkpoint models the conversation format; a base model that has never seen a chat token scores in the tens of thousands here, and even fine-tuned models score in the thousands because the eight items are short and the window is 128 tokens of mostly special-token structure). The lab builds a richer table on top of it: per-task accuracy, bootstrap CIs, and Storyland perplexity, saved as markdown.
+`compare_checkpoints` loads each path, runs `eval_tasks`, and measures perplexity on the chat-formatted eval items themselves. Read both columns with care: eight items give an accuracy interval of about ±0.35 (the student's 0.62 here is 0.48 on 200 items), and the perplexities run into the thousands, for fine-tuned models too, because the eight items are concatenated into one short stream, mostly special-token structure, and every 128-token window crosses several conversation boundaries; `sft_add_nano1000`, the best adder, has the worst number of the three. The lab builds a richer table on top of it: per-task accuracy, bootstrap CIs, and Storyland perplexity, saved as markdown.
 
 ## Worked example 🧪
 
 ```bash
-python3 labs/lab23_evals.py            # quick: 28 eval items per checkpoint, about 3.5 min with 35 checkpoints
-python3 labs/lab23_evals.py --full     # 84 items, about 5.5 min
+python3 labs/lab23_evals.py            # quick: 50 held-out sums + 28 mixed items per checkpoint, about 1.7 min with 27 checkpoints
+python3 labs/lab23_evals.py --full     # 200 held-out sums + 70 mixed items, about 4 min with 27 checkpoints
 ```
 
-The lab evaluates *every* loadable checkpoint in `runs/` (Lab 10's optimizer checkpoints are skipped), so its table depends on which labs you have run, and every row changes whenever the lab that produced that checkpoint is rerun: the excerpt below is one snapshot, and yours will list different files with different numbers. (The lab also skips a checkpoint that another process is writing at that moment, so it can run while other labs are running.) All numbers below are from one CPU thread on a shared machine; the wall-clock times assume an otherwise idle machine.
+The lab evaluates *every* loadable checkpoint in `runs/` (Lab 10's optimizer checkpoints are skipped), so its table depends on which labs you have run, and a row changes whenever the lab that produced that checkpoint is re-run: **the table below is one snapshot, and yours will list different files with different numbers.** (The lab skips a checkpoint that another process is writing at that moment, so it can run while other labs are running.) It first builds the three shared Part III checkpoints if they are missing (`get_add_sft`, a few minutes each the first time). Every item comes from the test split, so no checkpoint in the course was trained on any of them. All numbers below are from the full run on a 4-core CPU.
 
-**(a) Every checkpoint, with error bars.** Task accuracy on 84 items spread over the seven task types (greedy, 24 new tokens), a 95% bootstrap CI, and Storyland perplexity on the held-out stream:
+**(a) Every checkpoint, with error bars.** Two evals per checkpoint, greedy with 24 new tokens: held-out addition on 200 sums (the eval every Part III chapter uses, so these numbers can be checked against the chapters), and a 70-item mix of the seven task types; plus Storyland perplexity on the held-out stream. An excerpt:
 
 ```
-   35 checkpoints: ['base_nano.pt', 'base_small.pt', ..., 'sft_nano.pt', 'sft_small.pt']
-   base_nano.pt                 base           acc 0.00 [0.00, 0.00]  ppl(story)    2.9      4s
-   base_small.pt                base           acc 0.00 [0.00, 0.00]  ppl(story)    2.1     11s
-   lab13_annealed.pt            mid-training   acc 0.00 [0.00, 0.00]  ppl(story)    2.1    141s
-   lab17_sft_small.pt           sft            acc 0.13 [0.06, 0.20]  ppl(story)    8.1    176s
-   lab17_dpo_small.pt           dpo            acc 0.12 [0.05, 0.19]  ppl(story)    8.7    159s
-   grpo_small.pt                grpo           acc 0.12 [0.06, 0.19]  ppl(story)    8.8    116s
-   lab20_student_sft_nano.pt    sft            acc 0.12 [0.06, 0.19]  ppl(story) 2930.5    193s
-   lab20_student_opd.pt         distilled      acc 0.11 [0.05, 0.18]  ppl(story) 1299.1    183s
-   lab20_teacher_strong.pt      sft            acc 0.20 [0.12, 0.29]  ppl(story) 19753.6    213s
-   lab21_tool_sft.pt            sft-tool-use   acc 0.02 [0.00, 0.06]  ppl(story) 12394.3    239s
-   lab21_tool_grpo.pt           agentic-grpo   acc 0.01 [0.00, 0.04]  ppl(story) 21439.6    226s
-   lab22_aligned.pt             cai-stage1     acc 0.08 [0.04, 0.14]  ppl(story) 16633.1    244s
-   sft_nano.pt                  sft            acc 0.32 [0.23, 0.42]  ppl(story)  840.3    263s
-   sft_small.pt                 sft            acc 0.43 [0.32, 0.54]  ppl(story)  183.4    267s
+   27 checkpoints: ['base_nano.pt', 'base_small.pt', 'capstone_dpo_full.pt', ..., 'sft_nano.pt', 'sft_small.pt']
+   held-out addition: 200 test-split sums, e.g. 'What is 1 0 + 4 6?' -> '1 0 + 4 6 = 5 6'
+   base_nano.pt               base                  add 0.01 [0.00, 0.03]  mix 0.00  ppl(story)     2.9      2s
+   base_small.pt              base                  add 0.00 [0.00, 0.00]  mix 0.00  ppl(story)     2.0      7s
+   grpo_nano.pt               grpo                  add 0.64 [0.56, 0.70]  mix 0.09  ppl(story)     2.7     71s
+   lab17_dpo_student.pt       dpo                   add 0.49 [0.43, 0.56]  mix 0.06  ppl(story)     2.7     75s
+   lab20_student300.pt        sft                   add 0.22 [0.17, 0.28]  mix 0.03  ppl(story)     2.7     80s
+   lab20_student_opd.pt       distilled             add 0.55 [0.47, 0.61]  mix 0.09  ppl(story)     2.7     84s
+   lab21_tool_grpo.pt         agentic-grpo          add 0.01 [0.00, 0.04]  mix 0.03  ppl(story) 79467.3     96s
+   lab21_tool_sft.pt          sft-tool-use-mixed    add 0.01 [0.00, 0.04]  mix 0.03  ppl(story) 89181.4    109s
+   lab22_aligned.pt           cai-stage1            add 0.56 [0.49, 0.63]  mix 0.14  ppl(story)     1.9    165s
+   sft_add_nano1000.pt        sft                   add 0.94 [0.91, 0.97]  mix 0.19  ppl(story)     2.7    180s
+   sft_add_student.pt         sft                   add 0.48 [0.41, 0.55]  mix 0.07  ppl(story)     2.7    184s
+   sft_add_teacher.pt         sft                   add 0.83 [0.79, 0.89]  mix 0.19  ppl(story)     1.9    192s
+   sft_nano.pt                sft                   add 0.01 [0.00, 0.03]  mix 0.21  ppl(story)     2.7    196s
+   sft_small.pt               sft                   add 0.04 [0.01, 0.07]  mix 0.27  ppl(story)     1.9    207s
    ...
-   lowest Storyland perplexity: base_small.pt (2.1); highest accuracy: sft_small.pt (0.43)
+✅ 1,000 labels beat 500 labels on held-out sums by more than the error bar
+✅ every base checkpoint scores below the best post-trained one
+   lowest Storyland perplexity: sft_add_teacher.pt (1.90); highest held-out addition accuracy: sft_add_nano1000.pt (0.94)
 ✅ perplexity and task accuracy rank checkpoints differently
 ```
 
-(The full table, one row per checkpoint with per-task columns, is in `runs/eval_report.md`; the excerpt keeps the rows the chapters discuss. On this machine other labs had left 35 checkpoints in `runs/`, and the whole pass took 4.5 minutes.) Four things to read off it.
+(The full table, one row per checkpoint with per-task columns, is in `runs/eval_report.md`. The other rows on this machine were the capstone's checkpoints from Chapter 29, Chapter 21's comparison policies, and Chapter 22's warm start; the capstone's GRPO and DPO checkpoints score exactly what `grpo_nano.pt` and `lab17_dpo_student.pt` score, because they are the same recipes with the same seeds.) Five things to read off it.
 
-*Perplexity and accuracy disagree completely.* The best Storyland perplexity belongs to the base and mid-trained models (2–3, depending on which run of Labs 10 and 13 produced them), which score exactly 0.00 on every task because they have never seen a chat token; the best accuracy belongs to `sft_small.pt` (0.43), whose Storyland perplexity is 183, nearly a hundred times worse. Every post-training stage trades prose likelihood for behaviour, and perplexity on the pretraining distribution never sees the trade.
+*The shared checkpoints reproduce.* `sft_add_student` 0.48, `sft_add_nano1000` 0.94 and `sft_add_teacher` 0.83 are the numbers Chapters 15 and 17–20 quote for the same files (48%, 94% and 83.5%), measured by a different lab on the same 200 sums. `lab22_aligned` scores 0.56 here and 0.56 on Chapter 22's own 150 test prompts. Agreement between two harnesses is the cheapest sanity check an eval has.
 
-*The error bars are the story.* `lab17_sft_small`, `lab17_dpo_small` and `grpo_small` sit at 0.13, 0.12 and 0.12 with intervals of about ±0.07: this eval cannot rank them, and any chapter that claimed one beat another on 84 items would be over-reading. `sft_small` at 0.43 [0.32, 0.54] against `sft_nano` at 0.32 [0.23, 0.42] is a real gap only barely (the intervals overlap by 0.1).
+*The error bars decide which claims stand.* At n = 200 the intervals are about ±0.07. `grpo_nano` at 0.64 [0.56, 0.70] against its starting point `sft_add_student` at 0.48 [0.41, 0.55]: the intervals do not overlap, so GRPO's gain is real. `lab17_dpo_student` at 0.49 [0.43, 0.56] against the same 0.48: indistinguishable, which is what Chapter 17 reports (DPO on this student moved it by about one point). `lab20_student_opd` at 0.55 [0.47, 0.61] overlaps the student's interval: a gain of 7 points that this eval cannot confirm on its own. And `sft_add_nano1000` (1,000 labels, nano) beats `sft_add_teacher` (4,000 labels, small) by 0.94 to 0.83 with intervals that do not touch, a reminder that "bigger model" is not a ranking rule.
 
-*A checkpoint that is good at one thing scores low on a broad eval.* `lab20_teacher_strong.pt` is 98% accurate on addition (Chapter 20) and scores 0.20 here, because six of the seven task types are not addition; its per-task row in the report shows `add 0.94`. Read a benchmark's task mix before reading its number.
+*Perplexity measures forgetting, not skill.* Every checkpoint fine-tuned with replay (Chapter 15's `replay_weight=0.5`) keeps the Storyland perplexity of its base model, 2.7 for the nano family and 1.9 for the small one, whether it adds at 0.94 or 0.01. The tool-use policies of Chapter 21 were trained without replay on long conversation traces, and theirs is 517 to 89,181: they forgot how stories go. So the lowest perplexity in the table (`sft_add_teacher`, 1.90) says nothing about the best accuracy (`sft_add_nano1000`, 0.94, perplexity 2.7), and `base_small` at 2.0 adds at 0.00. Perplexity on the pretraining distribution is a check that post-training did not damage the base; it does not rank capabilities.
 
-*Prompt mismatch shows up as a near-zero.* `lab21_tool_sft.pt` and `lab21_tool_grpo.pt` score 0.02 and 0.01. In Chapter 21 the GRPO checkpoint scored 0.97 on addition, but under the system prompt it was trained with; `eval_tasks` uses the course's default system prompt, and the policy does not recognise the task without its tool listing. The eval is not wrong, it is answering a different question ("how good is this model under *this* prompt"), which is why an eval must fix its prompt and say so.
+*The task mix changes the ranking.* `sft_small.pt` scores 0.04 on held-out addition and has the best mix score in the table, 0.27: its per-task row in the report shows count, reverse and capitals at 1.00. It is Chapter 15's multi-task demo, trained on capitals, reversal, counting and addition: it learned three of the four formats perfectly and addition hardly at all, so it is the best general model in the table and almost the worst adder. The add-only checkpoints top out at 0.19 on the mix. Read a benchmark's task mix before reading its number.
 
-The second table the report contains, from `compare_checkpoints`, measures perplexity on the *chat-formatted* eval items instead of Storyland prose, and there the base models are the outliers (5.4 million for `base_small.pt`): a distribution with special tokens the model never saw is, to it, nearly impossible text.
+*Prompt mismatch shows up as a near-zero.* `lab21_tool_sft.pt` and `lab21_tool_grpo.pt` score 0.01. In Chapter 21 the same weights answered 82% of held-out sums correctly, under the system prompt they were trained with; `eval_tasks` uses the course's default system prompt, and the policy does not recognise the task without its tool listing. The eval is not wrong, it answers a different question ("how good is this model under *this* prompt"), which is why an eval must fix its prompt and say so.
 
-**(b) How wide is the error bar?** The lab resamples the best checkpoint's per-item scores at several sizes:
+The second table in the report, from `compare_checkpoints`, measures perplexity on the first eight *chat-formatted* mix items instead of Storyland prose. Its numbers run from about 1,500 to 3.4 million (`base_small.pt`), because eight short items are mostly special-token structure that some checkpoints never saw; with eight items its accuracy column (0.00 to 0.50) cannot rank anything, which is part (b)'s point.
+
+**(b) How wide is the error bar?** The lab takes the checkpoint closest to 50% accuracy and resamples its 200 per-item scores at several sizes:
 
 ```
+   resampling the per-item scores of capstone_dpo_full.pt (0.49 on 200 held-out sums)
        n    acc         95% CI  half-width
       10   0.40 [0.10, 0.70]         0.30
-      25   0.48 [0.28, 0.68]         0.20
-      50   0.38 [0.24, 0.52]         0.14
-     100   0.36 [0.27, 0.45]         0.09
-     400   0.42 [0.37, 0.46]         0.05
+      25   0.60 [0.40, 0.80]         0.20
+      50   0.40 [0.26, 0.54]         0.14
+     100   0.44 [0.35, 0.54]         0.10
+     400   0.50 [0.45, 0.55]         0.05
+   rule of thumb: half-width ≈ 1 / sqrt(n) for accuracies near 0.5; a 0.05 gap needs ~400 items
 ```
 
-The rows are resampled from the best checkpoint's per-item scores, so the accuracies wobble while the half-widths follow n (a quick run gave 0.30, 0.20, 0.14, 0.10, 0.05). Read the last column against the rule of thumb: at n = 100 the half-width is about 0.1, so any two checkpoints in the table whose accuracies differ by less than about 0.1 are not distinguishable by this eval, whatever the second decimal says. To resolve a 0.05 gap you need 400 items, and the labs in this course use 30–100 because each item costs a generation.
+The accuracies wobble (0.40 to 0.60 for the same model) because each row is a different random subset, while the half-widths follow n. Read the last column against the formula: at n = 25 the same model could be reported as 0.40 or 0.60, so a lab that compares two checkpoints on 25 items is comparing noise. To resolve a 0.05 gap you need 400 items.
 
-**(c) Contamination, planted and caught.** Twenty story-QA items are copied into a training set of 100 clean story-QA items, five times each (a popular benchmark appears on many web pages), and `contamination_check` is run with the production value n = 13:
+**(c) Contamination, planted and caught.** Two demonstrations. The first is the n-gram check on natural-language items: twenty story-QA items are copied five times each into a training set of 100 clean ones, and `contamination_check` is run with the production value n = 13:
 
 ```
    contamination_check (n=13): clean train set vs leaked eval  0.00 | contaminated train set vs leaked eval  1.00 | contaminated vs the clean eval  0.10
    decontaminate() drops 100 of 200 documents
 ✅ contamination_check flags the planted items
-   fine-tuned lab20_student_sft_nano.pt for 200 steps on 100 clean + 20 leaked items x5 (28s)
-                            before    after
-   leaked eval items          0.00     1.00   <- inflated: the model saw these exact prompts
-   clean eval items           0.00     0.05   <- the honest number
-✅ the leaked items improve more than the clean ones: the score is contaminated
 ```
 
-`contamination_check` flags all 20 planted items against the contaminated set and none against the clean one; the 0.10 against the clean eval is a true positive of a different kind (two Storyland stories happen to share a 13-word run, because the corpus is built from templates). `decontaminate` then drops exactly the 100 leaked copies. The fine-tune is the part that matters: 200 steps on the contaminated set take the model from 0.00 to **1.00** on the leaked items and from 0.00 to 0.05 on the clean ones. A model that memorised twenty questions did not learn story comprehension, and if the leaked items had been the benchmark, its reported score would have been 1.00. Note also the recipe: the leak is planted five times, because that is how benchmark items appear on the web (a popular question is quoted, mirrored and scraped many times), and a single copy in 100 clean examples was *not* enough to move the score in the lab's earlier trials. Contamination is not a matter of one document. (The quick run plants 12 items and fine-tunes for 150 steps: the leaked items go from 0.00 to 0.58 and the clean ones stay at 0.00, the same shape with a smaller dose.)
+It flags all twenty planted items against the contaminated set and none against the clean one; the 0.10 against the clean eval is a true positive of a different kind (two Storyland stories share a 13-word run, because the corpus is built from templates). `decontaminate` then drops exactly the 100 leaked copies.
+
+Arithmetic prompts are too short and too templated for n-grams (every sum shares "What is"), so the course uses a different defence: **split by hash**. `tasks.in_test_split(a, b)` hashes the operand pair and puts about a fifth of all pairs in the test split, and `make_examples(..., split="train")` never produces one. The second demonstration breaks that rule on purpose. Thirty test-split sums are added five times each to the student's 500 training labels:
+
+```
+   test-split pairs in the training set: clean labels 0 | with the leak 150 (tasks.in_test_split is itself the decontamination check for arithmetic)
+✅ the split hash finds every leaked sum and nothing else
+   fine-tuned sft_add_student.pt for 300 steps on its 500 labels + 30 leaked sums x5 (20s)
+                              before    after
+   leaked sums (30)             0.43     1.00   <- inflated: the model saw these exact sums
+   clean held-out (100)         0.52     0.52   <- the honest number
+   a benchmark of the leaked sums would report 1.00; the model's real held-out accuracy is 0.52
+✅ the leaked sums improve far more than the clean ones: the score is contaminated
+```
+
+Twenty seconds of fine-tuning take the leaked sums from 0.43 to 1.00 and leave the clean ones exactly where they were. If the thirty leaked sums had been the benchmark, the report would say 1.00 for a model that adds at 0.52. Note the recipe: each leaked item appears five times, as a popular benchmark question does on the web (quoted, mirrored and scraped many times). Contamination is rarely a single document.
 
 **(d) A judge and its position bias.** The rule-based judge and two deliberately broken ones on the same pair:
 
 ```
-   prompt 'What is 11 + 20?': A = '11 + 20 = 31' (correct), B = '11 + 20 = 32' (off by one)
+   prompt 'What is 9 4 + 4 5?': A = '9 4 + 4 5 = 1 3 9' (correct), B = '9 4 + 4 5 = 1 4 0' (off by one)
    rule-based judge : forward A, swapped A  -> consistent=True
    'first wins'     : forward A, swapped B  -> position_bias=True
-   'longer wins'    : B picks the verbose wrong answer over '11 + 20 = 31'
+   'longer wins'    : B picks the verbose wrong answer over '9 4 + 4 5 = 1 3 9'
    over 20 prompts the 'first wins' judge shows position bias on 20/20; the rule-based judge on 0/20
 ```
 
 The swap test is two calls and a dictionary lookup, and it separates the fair judge from the position-biased one on every prompt. It does not catch the length-biased judge, whose verdict is stable under swapping and wrong both times; that one needs a controlled pair (same content, different length), which is what the third line is.
 
-The lab saves `runs/eval_report.md` (the full table, plus `compare_checkpoints`' own two-column version) and `figures/generated/lab23_evals.png`.
+The lab saves `runs/eval_report.md` (the full table, plus `compare_checkpoints`' own version) and `figures/generated/lab23_evals.png`.
+
+The quick run (50 held-out sums, 28 mixed items, 101 s) shows the same shape with wider intervals: `sft_add_nano1000` 0.98 [0.94, 1.00], `sft_add_teacher` 0.84 [0.72, 0.94], `sft_add_student` 0.50 [0.38, 0.64], `grpo_nano` 0.64 [0.50, 0.76]. At n = 50 even GRPO's gain is inside the error bars, which is the reason the chapters quote full-mode numbers. Its leak uses 20 sums and 150 steps: the leaked sums go from 0.45 to 1.00 while the clean ones *fall*, 0.54 to 0.42, so memorising the benchmark can cost real skill as well as inflate the score.
 
 ## 🆕 The 2026 benchmark landscape
 
@@ -224,7 +247,7 @@ The benchmarks above are for comparing labs. For your own model, the useful eval
 ## Try it yourself ✍️
 
 1. **Rank by perplexity, rank by accuracy.** From the lab's table, rank the checkpoints by Storyland perplexity and by task accuracy. Where do the rankings disagree, and what does each disagreement tell you about what the checkpoint was trained on?
-2. **Widen the eval.** Re-run `eval_tasks` on the best checkpoint with 84, 168 and 336 items (`make_examples(n, seed=2023, max_value=20)`) and print the CI each time. At what `n` can you distinguish it from the second-best?
+2. **Widen the eval.** Re-run `eval_tasks` on `sft_add_student.pt` and `lab17_dpo_student.pt` with 50, 200 and 800 held-out sums (`make_examples(n, seed=2, tasks=["add"], split="test")`) and print both CIs each time. At what `n`, if any, can you tell them apart?
 3. **Paraphrase contamination.** Re-run the lab's contamination demo but plant the leaked story-QA items *rephrased* (reorder the story's sentences, or replace a name throughout). Does `contamination_check` at `n=13` still catch them? Does the score still inflate?
 4. **Length bias.** Write a judge that prefers the longer answer and run `position_bias_check` on it. Does the swap test catch it? Why not, and what test would?
 5. **Your own eval.** Write 30 items for a task TinyLM has not been trained on (e.g. "What comes after Tuesday?"), with `tasks.verify`-style checking, and evaluate three checkpoints. Report accuracies with CIs and say whether any difference is real.
@@ -242,9 +265,9 @@ Perplexity averages next-token loss over all held-out text and rewards modelling
 Nothing yet. The 95% bootstrap CI on 100 items is roughly ±0.10, so both intervals overlap heavily; a half-width of 0.04 needs 1/0.04² ≈ 625 items, and more still if you want the two intervals not to overlap at all. Report "not distinguishable at n = 100" or add items.
 </details>
 
-<details><summary>3. What does <code>contamination_check</code> detect, what does it miss, and how does <code>n</code> affect it?</summary>
+<details><summary>3. What does <code>contamination_check</code> detect, what does it miss, and why does the course protect its arithmetic evals with <code>tasks.in_test_split</code> instead?</summary>
 
-It detects verbatim overlap: any n-word sequence shared between an eval item and a training document. It misses paraphrases, translations and renamed-variable code. A large `n` (13) never matches short prompts; a small `n` flags shared templates and common phrases as leaks (false positives); choose it with the item length in mind and check natural-language items rather than templated ones.
+It detects verbatim overlap: any n-word sequence shared between an eval item and a training document. It misses paraphrases, translations and renamed-variable code. A large `n` (13) never matches a short prompt, and a small `n` flags shared templates such as "What is" as leaks, so it cannot police short templated items like sums. For those, the split is decided by a hash of the operand pair: training data is generated only from train-split pairs, and `in_test_split` counts any test pair that got into a training set (0 for the clean labels, 150 with the planted leak).
 </details>
 
 <details><summary>4. What is the swap test and which judge bias does it catch?</summary>
@@ -261,7 +284,7 @@ Reported contamination (overlap with frontier training data), flawed tests on a 
 
 - The four measurements (perplexity, exact match, judge, agentic) trade reliability and cost for relevance; perplexity is a training signal, not a capability score.
 - Every accuracy needs a confidence interval; half-width ≈ 1/√n, so most differences people report on small evals are noise.
-- Contamination is checked with n-gram overlap on both sides (`contamination_check`, `decontaminate`); it catches verbatim leaks only, and a leaked item's score inflates after a handful of fine-tuning steps.
+- Contamination is checked with n-gram overlap for prose (`contamination_check`, `decontaminate`) and a hash split for templated items (`in_test_split`); thirty leaked sums went from 0.43 to 1.00 in 20 s of fine-tuning while the clean score stayed at 0.52.
 - Judges have position, length and self-preference biases; the swap test is the minimum check.
 - 🆕 In 2026 the field moved from SWE-bench Verified to Terminal-Bench, HLE and ARC-AGI-3, audits benchmarks for exploits (BenchJack) and scores their health.
 - Build your own eval before training, freeze it, hold it out, decode deterministically, and read the failures.

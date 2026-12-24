@@ -28,7 +28,7 @@
   <text x="115" y="202" text-anchor="middle" font-size="9.5" fill="#64748b">(first run only)</text>
 
   <!-- session 1 -->
-  <rect x="230" y="100" width="170" height="110" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="224" y="100" width="182" height="110" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
   <text x="315" y="122" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">session 1</text>
   <text x="315" y="138" text-anchor="middle" font-size="10" fill="#64748b">new Agent, empty context</text>
   <text x="315" y="156" text-anchor="middle" font-size="9" fill="#0f172a">prompt = PLAN.md + PROGRESS.md</text>
@@ -43,7 +43,7 @@
   <text x="475" y="178" text-anchor="middle" font-size="12" font-weight="700" fill="#dc2626">FAIL</text>
 
   <!-- session 2 -->
-  <rect x="550" y="100" width="170" height="110" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="544" y="100" width="182" height="110" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
   <text x="635" y="122" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">session 2 (or resume)</text>
   <text x="635" y="138" text-anchor="middle" font-size="10" fill="#64748b">new Agent, empty context</text>
   <text x="635" y="156" text-anchor="middle" font-size="10" fill="#0f172a">sees the FAIL and the pytest tail</text>
@@ -58,10 +58,10 @@
   <text x="795" y="178" text-anchor="middle" font-size="12" font-weight="700" fill="#16a34a">PASS → stop</text>
 
   <!-- arrows between boxes -->
-  <line x1="190" y1="155" x2="228" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
-  <line x1="400" y1="155" x2="428" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
-  <line x1="520" y1="155" x2="548" y2="155" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrowred)"/>
-  <line x1="720" y1="155" x2="748" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="190" y1="155" x2="222" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="406" y1="155" x2="428" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="520" y1="155" x2="542" y2="155" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrowred)"/>
+  <line x1="726" y1="155" x2="748" y2="155" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
 
   <!-- files band -->
   <rect x="40" y="260" width="800" height="150" rx="10" fill="#16a34a" fill-opacity="0.08" stroke="#16a34a" stroke-width="1.2" stroke-dasharray="6 4"/>
@@ -83,13 +83,13 @@
   <text x="315" y="372" font-size="10" fill="#0f172a" font-family="ui-monospace, monospace">## Session 2 (done, 4 turns, 3 tool calls)</text>
   <text x="315" y="386" font-size="10" fill="#16a34a" font-family="ui-monospace, monospace">Verification: PASS  3 passed</text>
 
-  <rect x="615" y="295" width="210" height="100" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
-  <text x="625" y="312" font-size="10.5" font-weight="700" fill="#64748b">harness.log   (post-tool hook)</text>
-  <text x="625" y="330" font-size="9.5" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"write_file","args":{…}}</text>
-  <text x="625" y="344" font-size="9.5" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"write_file","args":{…}}</text>
-  <text x="625" y="358" font-size="9.5" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"read_file", …}</text>
-  <text x="625" y="372" font-size="9.5" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"run_tests","result":"PASS…"}</text>
-  <text x="625" y="388" font-size="9.5" fill="#64748b">one JSON line per tool call: cost + audit</text>
+  <rect x="612" y="295" width="220" height="100" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+  <text x="622" y="312" font-size="10.5" font-weight="700" fill="#64748b">harness.log   (post-tool hook)</text>
+  <text x="622" y="330" font-size="9" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"write_file","args":{…}}</text>
+  <text x="622" y="344" font-size="9" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"write_file","args":{…}}</text>
+  <text x="622" y="358" font-size="9" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"read_file", …}</text>
+  <text x="622" y="372" font-size="9" fill="#0f172a" font-family="ui-monospace, monospace">{"tool":"run_tests","result":"PASS…"}</text>
+  <text x="622" y="388" font-size="9.5" fill="#64748b">one JSON line per tool call: cost + audit</text>
 
   <!-- arrows sessions <-> files -->
   <line x1="115" y1="210" x2="115" y2="293" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arrow)"/>

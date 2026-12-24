@@ -26,20 +26,21 @@
   <text x="120" y="452" text-anchor="middle" font-size="11" fill="#64748b">all of this (~chars/4)</text>
 
   <!-- THINK -->
-  <rect x="290" y="60" width="300" height="86" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="270" y="60" width="340" height="86" rx="10" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="1.5"/>
   <text x="440" y="84" text-anchor="middle" font-size="15" font-weight="700" fill="#2563eb">THINK</text>
   <text x="440" y="104" text-anchor="middle" font-size="12" fill="#0f172a">reply = backend.complete(messages, schemas, system)</text>
-  <text x="440" y="122" text-anchor="middle" font-size="11" fill="#64748b">→ AssistantMessage(text, tool_calls[ToolCall(name, arguments, id)])</text>
-  <text x="440" y="138" text-anchor="middle" font-size="11" fill="#64748b">exception here → stop_reason = "error"</text>
+  <text x="440" y="122" text-anchor="middle" font-size="10" fill="#64748b">→ AssistantMessage(text, tool_calls[ToolCall(name, arguments, id)])</text>
+  <text x="440" y="138" text-anchor="middle" font-size="10" fill="#64748b">exception here → stop_reason = "error"</text>
 
   <!-- backends -->
-  <rect x="640" y="52" width="240" height="100" rx="10" fill="#7c3aed" fill-opacity="0.10" stroke="#7c3aed"/>
+  <rect x="640" y="52" width="240" height="114" rx="10" fill="#7c3aed" fill-opacity="0.10" stroke="#7c3aed"/>
   <text x="760" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="#7c3aed">any object with .complete()</text>
   <text x="652" y="92" font-size="11" fill="#0f172a">• ScriptedBackend — replays a list (tests)</text>
-  <text x="652" y="110" font-size="11" fill="#0f172a">• TinyLMBackend — chat template, &lt;|tool_call|&gt;</text>
-  <text x="652" y="128" font-size="11" fill="#0f172a">• AnthropicBackend — tool_use blocks</text>
-  <text x="652" y="144" font-size="10" fill="#64748b">same loop, different wire format</text>
-  <line x1="640" y1="102" x2="592" y2="102" stroke="#7c3aed" marker-end="url(#arr)"/>
+  <text x="652" y="109" font-size="11" fill="#0f172a">• TinyLMBackend — chat template,</text>
+  <text x="662" y="124" font-size="11" fill="#0f172a">&lt;|tool_call|&gt;</text>
+  <text x="652" y="141" font-size="11" fill="#0f172a">• AnthropicBackend — tool_use blocks</text>
+  <text x="652" y="158" font-size="10" fill="#64748b">same loop, different wire format</text>
+  <line x1="640" y1="102" x2="612" y2="102" stroke="#7c3aed" marker-end="url(#arr)"/>
 
   <!-- stop decision -->
   <path d="M440 146 L440 176" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
@@ -55,36 +56,37 @@
   <!-- ACT -->
   <path d="M440 248 L440 276" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
   <text x="458" y="268" font-size="11" fill="#dc2626">yes: for each call</text>
-  <rect x="290" y="278" width="300" height="130" rx="10" fill="#dc2626" fill-opacity="0.08" stroke="#dc2626" stroke-width="1.5"/>
+  <rect x="270" y="278" width="340" height="130" rx="10" fill="#dc2626" fill-opacity="0.08" stroke="#dc2626" stroke-width="1.5"/>
   <text x="440" y="300" text-anchor="middle" font-size="15" font-weight="700" fill="#dc2626">ACT  —  Agent._execute(call)</text>
-  <text x="304" y="322" font-size="11" fill="#0f172a">1. pre_tool hooks      → may block ("Blocked by hook: …")</text>
-  <text x="304" y="340" font-size="11" fill="#0f172a">2. permission gate     → may deny ("Permission denied: …")</text>
-  <text x="304" y="358" font-size="11" fill="#0f172a">3. registry.call()     → text, never raises ("Error calling …")</text>
-  <text x="304" y="376" font-size="11" fill="#0f172a">4. truncate_tool_result → head + tail, ≤ 2000 chars</text>
-  <text x="304" y="394" font-size="11" fill="#0f172a">5. post_tool hooks     → may rewrite (redact, annotate)</text>
+  <text x="290" y="322" font-size="11" fill="#0f172a">1. pre_tool hooks      → may block ("Blocked by hook: …")</text>
+  <text x="290" y="340" font-size="11" fill="#0f172a">2. permission gate     → may deny ("Permission denied: …")</text>
+  <text x="290" y="358" font-size="11" fill="#0f172a">3. registry.call()     → text, never raises ("Error calling …")</text>
+  <text x="290" y="376" font-size="11" fill="#0f172a">4. truncate_tool_result → head + tail, ≤ 2000 chars</text>
+  <text x="290" y="394" font-size="11" fill="#0f172a">5. post_tool hooks     → may rewrite (redact, annotate)</text>
 
   <!-- OBSERVE -->
   <path d="M440 408 L440 436" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
-  <rect x="290" y="438" width="300" height="50" rx="10" fill="#16a34a" fill-opacity="0.12" stroke="#16a34a" stroke-width="1.5"/>
+  <rect x="270" y="438" width="340" height="50" rx="10" fill="#16a34a" fill-opacity="0.12" stroke="#16a34a" stroke-width="1.5"/>
   <text x="440" y="458" text-anchor="middle" font-size="15" font-weight="700" fill="#16a34a">OBSERVE</text>
-  <text x="440" y="476" text-anchor="middle" font-size="11" fill="#0f172a">messages.append({role: "tool_result", tool_call_id, content: text})</text>
+  <text x="440" y="476" text-anchor="middle" font-size="10" fill="#0f172a">messages.append({role: "tool_result", tool_call_id, content: text})</text>
 
   <!-- loop back -->
-  <path d="M290 463 L250 463 L250 100 L288 100" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrb)"/>
+  <path d="M270 463 L250 463 L250 100 L268 100" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrb)"/>
   <text x="262" y="290" font-size="10" fill="#2563eb" transform="rotate(-90 262 290)">next turn (until max_turns)</text>
 
   <!-- housekeeping + events -->
   <rect x="640" y="278" width="240" height="90" rx="10" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b"/>
   <text x="760" y="298" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">housekeeping (end of turn)</text>
-  <text x="652" y="318" font-size="11" fill="#0f172a">if budget.needs_compaction(messages):</text>
-  <text x="652" y="334" font-size="11" fill="#0f172a">    messages = compact(messages, keep_last)</text>
+  <text x="652" y="318" font-size="10" fill="#0f172a">if budget.needs_compaction(messages):</text>
+  <text x="664" y="334" font-size="10" fill="#0f172a">messages = compact(messages, keep_last)</text>
   <text x="652" y="352" font-size="11" fill="#64748b">turn == max_turns → "max_turns"</text>
-  <rect x="640" y="390" width="240" height="98" rx="10" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/>
-  <text x="760" y="410" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Transcript.events (observability)</text>
-  <text x="652" y="430" font-size="11" fill="#0f172a">assistant · tool_call · hook · permission_denied</text>
-  <text x="652" y="446" font-size="11" fill="#0f172a">tool_result · compaction · done · max_turns · error</text>
-  <text x="652" y="464" font-size="11" fill="#64748b">every _emit() also calls hooks.on_event</text>
-  <text x="652" y="480" font-size="11" fill="#64748b">(what the Ch. 24 interactive replays)</text>
-  <line x1="590" y1="343" x2="640" y2="323" stroke="#94a3b8" stroke-dasharray="3 3"/>
-  <line x1="590" y1="463" x2="640" y2="440" stroke="#94a3b8" stroke-dasharray="3 3"/>
+  <rect x="640" y="384" width="240" height="112" rx="10" fill="#64748b" fill-opacity="0.12" stroke="#64748b"/>
+  <text x="760" y="403" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Transcript.events (observability)</text>
+  <text x="652" y="422" font-size="11" fill="#0f172a">assistant · tool_call · hook</text>
+  <text x="652" y="437" font-size="11" fill="#0f172a">permission_denied · tool_result</text>
+  <text x="652" y="452" font-size="11" fill="#0f172a">compaction · done · max_turns · error</text>
+  <text x="652" y="470" font-size="11" fill="#64748b">every _emit() also calls hooks.on_event</text>
+  <text x="652" y="485" font-size="11" fill="#64748b">(what the Ch. 24 interactive replays)</text>
+  <line x1="610" y1="343" x2="640" y2="323" stroke="#94a3b8" stroke-dasharray="3 3"/>
+  <line x1="610" y1="463" x2="640" y2="440" stroke="#94a3b8" stroke-dasharray="3 3"/>
 </svg>

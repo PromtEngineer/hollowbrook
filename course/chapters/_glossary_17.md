@@ -20,3 +20,5 @@
 - **rubric reward** — a checklist of yes/no criteria applied to an answer and averaged into a score; the 2025–2026 middle ground between verifiers and learned reward models (Ch. 17)
 - **generative reward model** — an LLM that writes a critique and then a verdict instead of emitting a scalar score (also called a critic model) (Ch. 17)
 - **LLM-as-judge** — using a prompted language model to compare or grade answers, as an evaluation tool or as a training reward (Ch. 17)
+- **offline** — of preference learning: training on a fixed set of answers collected once, as DPO does, instead of scoring fresh samples from the current policy at every step as RL does (Ch. 17)
+- **online DPO** — DPO run in rounds, each on fresh pairs sampled from the current policy and graded, with the current policy as the new reference; also called iterative DPO (Ch. 17)
